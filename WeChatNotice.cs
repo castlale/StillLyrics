@@ -5,7 +5,8 @@ namespace StillLyrics
 {
     internal sealed class WeChatNotice
     {
-        internal string Heading { get; private set; }
+        internal string Sender { get; private set; }
+        internal string Heading { get { return !Active ? null : Sender == null ? "微信" : "微信 · " + Sender; } }
         internal string Body { get; private set; }
         internal bool Active { get { return Body != null; } }
         internal bool FromSystem { get; private set; }
@@ -27,7 +28,7 @@ namespace StillLyrics
             if (flash && FromSystem && !ShouldDismiss(now)) return false;
             if (restart || !Active || ShouldDismiss(now)) StartedAt = now;
             FromSystem = !flash;
-            Heading = "微信";
+            Sender = null;
             Body = flash ? "微信请求关注" : "微信有新消息";
             if (preview && !flash)
             {
@@ -35,7 +36,7 @@ namespace StillLyrics
                 summary = SingleLine(summary);
                 if (summary.Length > 0)
                 {
-                    if (title.Length > 0 && !MatchesApp(title, null)) Heading += " · " + title;
+                    if (title.Length > 0 && !MatchesApp(title, null)) Sender = title;
                     Body = summary;
                 }
                 else if (title.Length > 0 && !MatchesApp(title, null)) Body = title;
@@ -51,6 +52,6 @@ namespace StillLyrics
         }
 
         internal bool ShouldDismiss(long now) { return Active && now >= until; }
-        internal void Clear() { Heading = Body = null; FromSystem = false; }
+        internal void Clear() { Sender = Body = null; FromSystem = false; }
     }
 }

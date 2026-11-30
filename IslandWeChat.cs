@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -27,8 +26,6 @@ namespace StillLyrics
         private static extern bool RegisterShellHookWindow(IntPtr window);
         [DllImport("user32.dll")]
         private static extern bool DeregisterShellHookWindow(IntPtr window);
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
         [DllImport("shell32.dll")]
         private static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll")]
@@ -50,20 +47,9 @@ namespace StillLyrics
         private void OnWindowFlash(IntPtr window)
         {
             if (closed || library == null || !View.WeChatAlerts) return;
-            int pid;
-            if (GetWindowThreadProcessId(window, out pid) == 0) return;
-            try
-            {
-                using (var owner = Process.GetProcessById(pid))
-                    if (WeChatNotice.MatchesApp(owner.ProcessName, null) && CanShowNotice())
-                    {
-                        flashingWeChatWindow = window;
-                        PresentNotice(null, null, true);
-                    }
-            }
-            catch (ArgumentException) { } // The flashing window may have closed.
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
+            if (!WeChatWindow.IsWeChat(window) || !CanShowNotice()) return;
+            flashingWeChatWindow = window;
+            PresentNotice(null, null, true);
         }
 
         private static bool CanShowNotice()
@@ -87,6 +73,7 @@ namespace StillLyrics
             bool first = !notice.Active;
             if (!notice.Show(clock.ElapsedMilliseconds, title, body, View.WeChatPreview, flash, noticeExitStart.HasValue)) return;
             demoNotice = demo;
+            CancelScrub();
             noticeExitStart = null;
             if (first) { passMouse = false; UpdateStyles(); }
             Cursor = Cursors.Hand;
@@ -107,7 +94,7 @@ namespace StillLyrics
             UpdateAnimationClock();
             if (!closed) UpdateStyles();
             AccessibleDescription = null;
-            previous.Visible = transport.Visible = nextSong.Visible = View.ShowTransport;
+            ShowTransportButtons();
             Invalidate();
         }
 

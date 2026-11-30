@@ -28,6 +28,7 @@ namespace StillLyrics
             if (shellMessage != 0 && m.Msg == shellMessage && m.WParam.ToInt64() == 0x8006)
                 OnWindowFlash(m.LParam);
             if (m.Msg == 0x001A) animationsAllowed = ClientAnimationsEnabled();
+            if (m.Msg == 0x007E) displayConfiguration++;
             base.WndProc(ref m);
             if ((m.Msg == 0x001A || m.Msg == 0x007E) && lyricFont != null && !closed && !dragging)
                 ApplyAppearance(false);
@@ -68,6 +69,27 @@ namespace StillLyrics
         private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+        private long nextTaskbarCheck;
+
+        private void KeepAboveTopTaskbar(long now)
+        {
+            if (!View.Compact || !View.DockTop || !Visible || passMouse || fadeTarget == 0 ||
+                dragging || dialogOpen || menu.Visible || now < nextTaskbarCheck) return;
+            nextTaskbarCheck = now + 500;
+            var root = GetAncestor(WindowFromPoint(new Point(Left + Width / 2, Top + 2)), 2);
+            if (root == Handle || root == IntPtr.Zero) return;
+            var name = new StringBuilder(64);
+            GetClassName(root, name, name.Capacity);
+            string cls = name.ToString();
+            if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd")
+                SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13); // TOPMOST, no move, resize or activation
+        }
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeRect
         {
@@ -93,6 +115,11 @@ namespace StillLyrics
         private double fadeStarted;
         private int fadeDuration;
         private bool passMouse;
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int key);
+        // Poll even while hidden so a stationary pointer can regain the controls.
+        private Func<bool> shiftHeld = () => GetAsyncKeyState((int)Keys.ShiftKey) < 0;
+        private bool CanUsePlaybackControls { get { return !View.HoverHide || shiftHeld(); } }
 
         protected override CreateParams CreateParams
         {
@@ -113,13 +140,21 @@ namespace StillLyrics
 
         internal void RefreshVisibility(Point cursor, double now, bool schedule = true)
         {
-            if (closed || dragging || menu.Visible || dialogOpen)
+            if (closed || dragging || scrubTrack != null || menu.Visible || (dialogOpen && !glassEditorOpen))
                 return;
             var local = new Point(cursor.X - Left, cursor.Y - Top);
-            bool overControl = !notice.Active && View.ShowTransport && Rectangle.Union(previous.Bounds, nextSong.Bounds).Contains(local);
-            UpdateReflection(overControl ? local.X : -1);
-            bool hover = !notice.Active && View.HoverHide && !overControl && Bounds.Contains(cursor) && (Region == null || Region.IsVisible(local));
-            bool immediate = !moving && ((!notice.Active && View.HidePaused && (track == null || !track.Playing)) ||
+            bool inside = ClientRectangle.Contains(local) && (Region == null || Region.IsVisible(local));
+            bool collapsedLogo = View.Compact && !View.HoverHide && !compactControlsOpen && compactReveal == 0;
+            bool onIsland = inside && !notice.Active && !glassEditorOpen;
+            bool shiftOnIsland = onIsland && View.HoverHide && shiftHeld();
+            bool overControl = onIsland && View.ShowTransport &&
+                (collapsedLogo ? transport.Bounds : Rectangle.Union(previous.Bounds, nextSong.Bounds)).Contains(local);
+            bool overScale = inside && OverScale(local);
+            bool hover = onIsland && View.HoverHide && !shiftOnIsland;
+            if (View.Compact) SetCompactControlsOpen(View.ShowTransport && (shiftOnIsland || (overControl && !hover)));
+            UpdateReflection(overControl && !hover ? local.X : -1);
+            if (overScale) Cursor = hover ? Cursors.Default : Cursors.Hand;
+            bool immediate = !glassEditorOpen && !moving && ((!notice.Active && View.HidePaused && (track == null || !track.Playing)) ||
                 (View.HideFullscreen && FullScreenWindow()));
             double target = !moving && (hover || immediate) ? 0 : 1;
             if (fadeDuration > 0) AdvanceFade(now);
@@ -155,18 +190,48 @@ namespace StillLyrics
         private void ApplyFadeOpacity()
         {
             double value = fadeLevel * (notice.Active ? 1 : View.Alpha / 100.0);
-            if (Math.Abs(Opacity - value) > 0.0001) Opacity = value;
+            if (Math.Abs(Opacity - value) > 0.0001)
+            {
+                Opacity = value;
+                SyncEdge();
+            }
         }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (animationClockRunning) animationDisplay = Screen.FromControl(this).DeviceName;
+
+            SyncEdge();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            SyncEdge();
+        }
+
+        private FontStyle LyricStyle { get { return (View.Bold ? FontStyle.Bold : FontStyle.Regular) |
+            (View.Italic ? FontStyle.Italic : FontStyle.Regular); } }
 
         private void ApplyAppearance(bool restore)
         {
+            if (View.Compact) { ReleaseBackdrop(); nextCapture = 0; }
             if (lyricFont != null)
                 lyricFont.Dispose();
             if (captionFont != null)
                 captionFont.Dispose();
-            lyricFont = new Font(View.Family, View.FontSize * View.Zoom / 100f, View.Bold ? FontStyle.Bold : FontStyle.Regular);
+            lyricFont = new Font(View.Family, View.FontSize * View.Zoom / 100f, LyricStyle);
+            if (smallLyricFont != null) smallLyricFont.Dispose();
+            smallLyricFont = new Font(lyricFont.FontFamily, lyricFont.SizeInPoints * .94f, LyricStyle);
+            lyricLayout = outgoingLayout = null;
+            fadingRow = -1;
+            if (timeFont != null) timeFont.Dispose();
+            timeFont = new Font("Consolas", Px(10), FontStyle.Regular, GraphicsUnit.Pixel);
             if (noticeFont != null) noticeFont.Dispose();
-            noticeFont = new Font(View.Family, Px(28), FontStyle.Bold, GraphicsUnit.Pixel);
+            if (noticeSenderFont != null) noticeSenderFont.Dispose();
+            noticeFont = new Font("Microsoft YaHei UI", Px(View.Compact ? 15 : 22), View.Compact ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Pixel);
+            noticeSenderFont = new Font("Microsoft YaHei UI", Px(View.Compact ? 15 : 14), FontStyle.Bold, GraphicsUnit.Pixel);
             captionFont = new Font(View.Family, 8f * View.Zoom / 100f);
             int leftExtra = View.ShowTransport ? 116 : 0, rightExtra = View.ShowCover ? 52 : 0;
             if (View.CenterText) leftExtra = rightExtra = Math.Max(leftExtra, rightExtra);
@@ -175,14 +240,23 @@ namespace StillLyrics
             var center = View.X.HasValue && View.Y.HasValue ? new Point(View.X.Value + Px(224), View.Y.Value + Px(42)) : Screen.PrimaryScreen.WorkingArea.Location;
             var screen = restore ? Screen.FromPoint(center) : Screen.FromControl(this);
             var area = screen.WorkingArea;
-            Size = new Size(Math.Min(area.Width, Px(448 + leftExtra + rightExtra)), Px(84));
-            int buttonTop = (Height - Px(44)) / 2;
+            int wideHeight = Math.Max(Px(82), Px(28) + 2 * lyricFont.Height + Math.Max(Px(24), lyricFont.Height) + Px(4));
+            int height = (View.Compact ? Math.Max(Px(32), lyricFont.Height + Px(3)) : wideHeight) + Px(TimelineHeight);
+            Size = new Size(Math.Min(area.Width, Px(View.Compact ? 416 : 448 + leftExtra + rightExtra)), height);
+            int buttonTop = (Height - Px(TimelineHeight) - Px(44)) / 2;
             previous.Bounds = new Rectangle(Px(16), buttonTop, Px(32), Px(44));
             transport.Bounds = new Rectangle(Px(48), buttonTop, Px(44), Px(44));
             nextSong.Bounds = new Rectangle(Px(92), buttonTop, Px(32), Px(44));
-            previous.Visible = transport.Visible = nextSong.Visible = View.ShowTransport && !notice.Active;
-            // A taskbar at the top needs breathing room, independent of the user's lyric zoom.
-            int top = area.Top + (area.Top > screen.Bounds.Top ? (int)Math.Ceiling(12 * dpiScale) : 0);
+            if (View.Compact)
+            {
+                previous.Bounds = new Rectangle(Px(8), 0, Px(23), Height - Px(TimelineHeight));
+                transport.Bounds = new Rectangle(Px(31), 0, Px(24), Height - Px(TimelineHeight));
+                nextSong.Bounds = new Rectangle(transport.Right, 0, Px(27), Height - Px(TimelineHeight));
+            }
+            if (!View.Compact || !View.ShowTransport) { compactControlsOpen = false; compactReveal = 0; }
+            ShowTransportButtons();
+            int top = View.Compact && View.DockTop ? screen.Bounds.Top : area.Top;
+            if (!View.Compact && area.Top > screen.Bounds.Top) top += (int)Math.Ceiling(12 * dpiScale);
             int x = restore ? View.X ?? (area.Left + (area.Width - Width) / 2) : Left;
             int y = restore ? View.Y ?? (area.Top + Px(12)) : Top;
             if (View.DockTop)
@@ -192,24 +266,29 @@ namespace StillLyrics
             }
 
             Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - Width)), Math.Max(top, Math.Min(y, area.Bottom - Height)));
-            int d = Px(40);
+            int d = View.Compact ? Height : Px(40);
             using (var path = new GraphicsPath())
             {
-                if (View.DockTop && top == screen.Bounds.Top)
+                if (View.Compact && View.DockTop)
                 {
-                    path.AddLine(0, 0, Width, 0);
+                    AddDockedOutline(path);
                 }
                 else
                 {
-                    path.AddArc(0, 0, d, d, 180, 90);
-                    path.AddArc(Width - d, 0, d, d, 270, 90);
+                    if (View.DockTop && top == screen.Bounds.Top)
+                        path.AddLine(0, 0, Width, 0);
+                    else
+                    {
+                        path.AddArc(0, 0, d, d, 180, 90);
+                        path.AddArc(Width - d, 0, d, d, 270, 90);
+                    }
+                    path.AddArc(Width - d, Height - d, d, d, 0, 90);
+                    path.AddArc(0, Height - d, d, d, 90, 90);
                 }
-
-                path.AddArc(Width - d, Height - d, d, d, 0, 90);
-                path.AddArc(0, Height - d, d, d, 90, 90);
                 path.CloseFigure();
                 var old = Region;
-                Region = new Region(path);
+                if (!View.Compact) ReleaseEdge();
+                Region = View.Compact ? BuildEdgeRegion(path) : new Region(path);
                 if (glassOutline != null) glassOutline.Dispose();
                 glassOutline = (GraphicsPath)path.Clone();
                 ClearGlass();
@@ -217,6 +296,8 @@ namespace StillLyrics
                     old.Dispose();
             }
 
+            UpdateText();
+            SyncEdge();
             Invalidate();
         }
 
@@ -248,7 +329,7 @@ namespace StillLyrics
             RefreshTransport();
             BuildWeChatMenu();
             var behavior = Group(menu.Items, "词岛行为").DropDownItems;
-            Option(behavior, "鼠标移入时隐藏", () => View.HoverHide, () => View.HoverHide = !View.HoverHide);
+            Option(behavior, "鼠标移入时隐藏（岛内任意位置按住 Shift 显示控件）", () => View.HoverHide, () => View.HoverHide = !View.HoverHide);
             Option(behavior, "灵动大陆 · 顶部居中贴边", () => View.DockTop, () =>
             {
                 View.DockTop = !View.DockTop;
@@ -280,7 +361,7 @@ namespace StillLyrics
                 ApplyAppearance(false);
             });
             Option(display, "双行 · 当前句与下一句", () => View.TwoLines, () => View.TwoLines = !View.TwoLines);
-            Option(display, "双行换句动效", () => View.AnimateLines, () => View.AnimateLines = !View.AnimateLines);
+            Option(display, "歌词换句动效", () => View.AnimateLines, () => View.AnimateLines = !View.AnimateLines);
             Option(display, "优先在第二行显示译文", () => View.Translation, () =>
             {
                 View.Translation = !View.Translation;
@@ -293,6 +374,12 @@ namespace StillLyrics
             });
             Option(display, "仅显示歌曲信息", () => View.InfoOnly, () => View.InfoOnly = !View.InfoOnly);
             var look = Group(menu.Items, "词岛外观").DropDownItems;
+            Option(look, "紧凑灵动岛 · 单行", () => View.Compact, () =>
+            {
+                View.Compact = !View.Compact;
+                ReleaseBackdrop();
+                ApplyAppearance(false);
+            });
             Option(look, "毛玻璃 · 透出后方窗口", () => View.Glass, () =>
             {
                 View.Glass = !View.Glass;
@@ -302,6 +389,8 @@ namespace StillLyrics
                 ClearGlass();
                 Invalidate(true);
             });
+            var strength = look.Add("紧凑版玻璃强度…", null, (s, e) => EditGlass());
+            refreshChecks.Add(() => strength.Enabled = View.Compact && View.Glass && !SystemInformation.HighContrast);
             Option(look, "左侧播放与切歌按钮", () => View.ShowTransport, () =>
             {
                 View.ShowTransport = !View.ShowTransport;
@@ -327,7 +416,7 @@ namespace StillLyrics
                 dialogOpen = true;
                 try
                 {
-                    using (var initial = new Font(View.Family, View.FontSize, View.Bold ? FontStyle.Bold : FontStyle.Regular))
+                    using (var initial = new Font(View.Family, View.FontSize, LyricStyle))
                     using (var f = new FontDialog
                     {
                         Font = initial,
@@ -342,6 +431,7 @@ namespace StillLyrics
                         {
                             View.Family = f.Font.FontFamily.Name;
                             View.Bold = f.Font.Bold;
+                            View.Italic = f.Font.Italic;
                             View.FontSize = f.Font.SizeInPoints;
                             ApplyAppearance(false);
                             Save();

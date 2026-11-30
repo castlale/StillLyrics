@@ -12,7 +12,24 @@ namespace StillLyrics
         private Bitmap glass;
         private FrostedBackdrop backdrop;
         private Rectangle sampledArea;
-        private long nextCapture;
+        private Rectangle sampledClient;
+        private CompactGlass ActiveLens
+        {
+            get { return View.Compact && View.Glass && !SystemInformation.HighContrast && backdrop != null && backdrop.Lens != null &&
+                backdrop.Lens.Revision > 0 && sampledClient == Bounds ? backdrop.Lens : null; }
+        }
+        private double nextCapture;
+        private long lastBackdropChange = -1000;
+        private bool glassEditorOpen;
+        private GlassFrameBuffer motionSource;
+        private volatile GlassSampler glassSampler;
+        partial void OnGlassSample(bool changed);
+        private bool FollowGlassMotion
+        {
+            get { return Visible && View.Glass && !notice.Active && fadeDuration == 0 &&
+                !menu.Visible && (!dialogOpen || glassEditorOpen) && !SystemInformation.HighContrast &&
+                clock.ElapsedMilliseconds - lastBackdropChange < 650; }
+        }
         private const int TintAlpha = 168;
 
         private void ReleaseBackdrop()
@@ -24,12 +41,18 @@ namespace StillLyrics
                 old.Dispose();
             }
             sampledArea = Rectangle.Empty;
+            sampledClient = Rectangle.Empty;
+            motionSource = null;
+            if (glassSampler != null) glassSampler.Request(null, false);
+            lastBackdropChange = -1000;
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
+            DetachEdgeWindow();
             UnregisterWeChatShell();
             ReleaseBackdrop();
+            if (glassSampler != null) { glassSampler.Dispose(); glassSampler = null; }
             base.OnHandleDestroyed(e);
         }
 
@@ -40,26 +63,53 @@ namespace StillLyrics
                 if (backdrop != null) { ReleaseBackdrop(); Invalidate(true); }
                 return;
             }
-            var area = RectangleToScreen(ClientRectangle);
-            if (menu.Visible || dialogOpen) return;
-            if (area.Width <= 0 || area.Height <= 0) return;
-            if (now < nextCapture && (sampledArea == area || sampledArea.IsEmpty)) return;
-            nextCapture = now + 150;
-            if (backdrop == null || sampledArea.Size != area.Size)
+            var client = RectangleToScreen(ClientRectangle);
+            int band = Math.Max(5, Px(11));
+            var area = View.Compact ? Rectangle.Intersect(SystemInformation.VirtualScreen, Rectangle.Inflate(client, band, band)) : client;
+            if (menu.Visible || notice.Active || fadeDuration != 0 || (dialogOpen && !glassEditorOpen))
             {
-                ReleaseBackdrop();
-                backdrop = new FrostedBackdrop(Handle, area.Size, Math.Max(5, Px(10)));
+                if (glassSampler != null) glassSampler.Request(null, false);
+                lastBackdropChange = -1000;
+                return;
             }
-            bool changed;
-            if (!backdrop.Capture(area, out changed))
+            if (area.Width < 2 || area.Height < 2) return; // Bilinear samples need two source pixels on each axis.
+            if (now < nextCapture && ((sampledArea == area && sampledClient == client) || sampledArea.IsEmpty)) return;
+            nextCapture = 0; // Successful captures are paced by the display or the idle probe timer.
+            if (backdrop == null || sampledArea.Size != area.Size || (View.Compact &&
+                (client.X - area.X != sampledClient.X - sampledArea.X || client.Y - area.Y != sampledClient.Y - sampledArea.Y)))
             {
                 ReleaseBackdrop();
-                nextCapture = now + 5000;
+                var lens = View.Compact ? new CompactGlass(glassOutline,
+                    new Rectangle(client.X - area.X, client.Y - area.Y, client.Width, client.Height), area.Size, band, TextColumnAt(0)) : null;
+                backdrop = new FrostedBackdrop(area.Size, Math.Max(3, Px(View.Compact ? 5 : 10)), lens);
+            }
+            IntPtr edgeWindow = edge == null ? IntPtr.Zero : edge.Handle;
+            if (motionSource == null || motionSource.Area != area || sampledClient != client || motionSource.Edge != edgeWindow)
+                motionSource = new GlassFrameBuffer(area, Handle, edgeWindow);
+            sampledArea = area;
+            sampledClient = client;
+            if (glassSampler == null) glassSampler = new GlassSampler(ReceiveGlassFrame);
+            glassSampler.Request(motionSource, FollowGlassMotion);
+        }
+
+        private void ReceiveGlassFrame(GlassFrameBuffer source, GlassFrameBuffer frame)
+        {
+            if (source != motionSource || closed || !Visible || !View.Glass || backdrop == null || notice.Active ||
+                menu.Visible || fadeDuration != 0 || (dialogOpen && !glassEditorOpen) || sampledClient != Bounds) return;
+            bool changed;
+            if (backdrop.Lens != null) backdrop.Lens.SetRefraction(View.GlassRefraction);
+            if (frame == null || !frame.Apply(backdrop, out changed))
+            {
+                ReleaseBackdrop();
+                nextCapture = clock.ElapsedMilliseconds + 5000;
                 Invalidate(true);
                 return;
             }
-            if (changed || sampledArea != area) Invalidate(true);
-            sampledArea = area;
+            if (backdrop.Lens != null)
+                backdrop.Lens.Render(backdrop.Surface, BackColor, View.GlassTransmission);
+            if (changed) lastBackdropChange = clock.ElapsedMilliseconds;
+            OnGlassSample(changed);
+            if (changed) Invalidate(true);
         }
 
         // Keep automatic black/white ink readable at normal opacity, including over a black or white window.
@@ -92,7 +142,7 @@ namespace StillLyrics
 
         private void UpdateReflection(int x)
         {
-            if (!View.Glass || !animationsAllowed || SystemInformation.HighContrast) x = -1;
+            if (View.Compact || !View.Glass || !animationsAllowed || SystemInformation.HighContrast) x = -1;
             if (x >= 0) x = x / 4 * 4;
             if (reflectionX == x) return;
             reflectionX = x;
@@ -102,8 +152,8 @@ namespace StillLyrics
 
         private void SetPalette(bool animate)
         {
-            Color target = HasCover ? coverColor.Value : Color.FromArgb(View.Background);
-            if (animate && View.Glass && animationsAllowed && Visible && !SystemInformation.HighContrast &&
+            Color target = HasCover ? coverColor.Value : View.Compact ? Color.Black : Color.FromArgb(View.Background);
+            if (animate && (View.Compact || View.Glass) && animationsAllowed && Visible && !SystemInformation.HighContrast &&
                 BackColor.ToArgb() != target.ToArgb())
             {
                 if (PaletteAnimating && paletteTo == target) return;
@@ -125,7 +175,7 @@ namespace StillLyrics
         {
             if (!PaletteAnimating) return;
             double t = Math.Max(0, Math.Min(1, elapsed / 350.0));
-            if (t >= 1 || !Visible || !animationsAllowed || SystemInformation.HighContrast || !View.Glass)
+            if (t >= 1 || !Visible || !animationsAllowed || SystemInformation.HighContrast || !(View.Compact || View.Glass))
             {
                 PaletteAnimating = false;
                 BackColor = paletteTo;
@@ -174,6 +224,16 @@ namespace StillLyrics
             if (notice.Active && !noticeExitStart.HasValue && NoticeAnimationAge() >= 340) return;
             base.OnPaintBackground(e);
             if (library == null || !View.Glass || glassOutline == null || SystemInformation.HighContrast) return;
+            if (View.Compact)
+            {
+                var lens = ActiveLens;
+                if (lens != null)
+                {
+                    lens.Render(backdrop.Surface, BackColor, View.GlassTransmission);
+                    e.Graphics.DrawImageUnscaled(lens.Material, 0, 0);
+                }
+                return;
+            }
             if (backdrop != null && backdrop.Surface != null && sampledArea == RectangleToScreen(ClientRectangle))
             {
                 var surface = backdrop.Surface;

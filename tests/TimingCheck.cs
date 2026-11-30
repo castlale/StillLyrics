@@ -13,6 +13,281 @@ namespace StillLyrics
     // Exercise the real playback and paint paths with a local fixture; no Spotify session is needed.
     internal sealed partial class Island
     {
+        internal void CheckCompactGlass()
+        {
+            nextRead = long.MaxValue;
+            View.Compact = View.DockTop = View.Glass = View.CoverColors = true;
+            View.HoverHide = View.HideFullscreen = View.HidePaused = View.ShowTransport = View.ShowCover = false;
+            ApplyAppearance(false);
+            Location = new Point(Screen.PrimaryScreen.WorkingArea.Left + 100, Screen.PrimaryScreen.WorkingArea.Top + 160);
+            message = "紧凑词岛 · 中央透景";
+            UpdateText();
+            int pad = Px(16), y = Height / 2;
+            int boundary = 0;
+            while (!Region.IsVisible(boundary, y)) boundary++;
+            int left = 0, middle = 0, right = 0;
+            bool invert = false;
+            var bounds = Rectangle.Inflate(Bounds, pad, pad);
+            using (var backing = new Form { FormBorderStyle = FormBorderStyle.None, TopMost = true, ShowInTaskbar = false,
+                StartPosition = FormStartPosition.Manual, Bounds = bounds })
+            using (var evidence = new Bitmap(bounds.Width, bounds.Height * 3))
+            using (var sheet = Graphics.FromImage(evidence))
+            {
+                backing.Paint += (s, e) =>
+                {
+                    e.Graphics.Clear(invert ? Color.White : Color.Black);
+                    var stripe = invert ? Brushes.Black : Brushes.White;
+                    e.Graphics.FillRectangle(stripe, pad + left, 0, middle - left, bounds.Height);
+                    e.Graphics.FillRectangle(stripe, pad + right, 0, bounds.Width - pad - right, bounds.Height);
+                };
+                backing.Show();
+                Show(backing);
+                SetCoverPalette(Color.FromArgb(119, 183, 211));
+                for (int step = 0; step < 3; step++)
+                {
+                    int shift = Px(step - 1);
+                    left = boundary + Px(4) + shift;
+                    middle = Width / 2 + shift * 10;
+                    right = Width - 1 - boundary - Px(4) + shift;
+                    using (var frame = new Bitmap(bounds.Width, bounds.Height))
+                    using (var normal = new Bitmap(bounds.Width, bounds.Height))
+                    {
+                        for (int pass = 0; pass < 2; pass++)
+                        {
+                            invert = pass != 0;
+                            backing.Refresh();
+                            var wait = Stopwatch.StartNew();
+                            while (wait.ElapsedMilliseconds < 520) { Application.DoEvents(); Thread.Sleep(10); }
+                            var dest = invert ? frame : normal;
+                            using (var g = Graphics.FromImage(dest))
+                                g.CopyFromScreen(bounds.Location, Point.Empty, dest.Size);
+                            int refY = pad / 2;
+                            foreach (int x in new[] { left, middle, right })
+                                if (Math.Abs(dest.GetPixel(pad + x - 1, refY).R - dest.GetPixel(pad + x, refY).R) < 230)
+                                    throw new InvalidOperationException("missing background reference edge");
+                        }
+                        if (ActiveLens == null) throw new InvalidOperationException("compact capture unavailable");
+                        Func<int, int> diff = x => normal.GetPixel(pad + x, pad + y).R - frame.GetPixel(pad + x, pad + y).R;
+                        Func<int,int,int,int> crossing = (from, to, sign) =>
+                        {
+                            for (int x = from; x < to; x++) if (sign * diff(x) <= 0 && sign * diff(x + 1) > 0) return x + 1;
+                            return -1000;
+                        };
+                        int l = crossing(boundary, left + Px(10), 1), r = crossing(right - Px(10), Width - 2 - boundary, 1);
+                        // Above the timeline, away from text, both phases must show a softened center step.
+                        int cleanY = pad + Height - Px(4);
+                        Func<int,int> centerDiff = x => normal.GetPixel(pad + x, cleanY).R - frame.GetPixel(pad + x, cleanY).R;
+                        int reach = Px(22), lo = centerDiff(middle - reach), hi = centerDiff(middle + reach);
+                        int soft = centerDiff(middle);
+                        Console.WriteLine("Compact glass step {0}: left {1}->{2}, right {3}->{4}, center difference {5}/{6}/{7}, ink {8}",
+                            step + 1, left, l, right, r, lo, soft, hi, Ink.Name);
+                        if (l <= left || r >= right || r < right - Px(9) || l > left + Px(9))
+                            throw new InvalidOperationException("both shoulder crossings must shift inward relative to visible reference");
+                        if (lo < 35 || hi > -35 || soft <= hi + 8 || soft >= lo - 8)
+                            throw new InvalidOperationException("center must follow the moving window with a blurred boundary");
+                        sheet.DrawImageUnscaled(normal, 0, step * bounds.Height);
+                    }
+                }
+                foreach (var cover in new[] { Color.LightCyan, Color.MidnightBlue })
+                {
+                    SetCoverPalette(cover);
+                    AdvancePalette(350);
+                    Refresh();
+                    var lens = ActiveLens;
+                    if (lens == null || Ink != CoverColors.Ink(cover)) throw new InvalidOperationException("composited cover ink");
+                    double luminance = CoverColors.Luminance(lens.WorstTextBackground) + .05;
+                    double contrast = Ink == Color.Black ? luminance / .05 : 1.05 / luminance;
+                    Console.WriteLine("Compact cover {0}: {1} ink, worst text contrast {2:F2}:1", cover.Name, Ink.Name, contrast);
+                    if (contrast < 4.5) throw new InvalidOperationException("insufficient compact contrast");
+                }
+                string path = Environment.GetEnvironmentVariable("STILLLYRICS_FROST_EVIDENCE");
+                if (!string.IsNullOrEmpty(path)) evidence.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                CheckGlassEditor(boundary, middle, y);
+                Action moveStripe = () =>
+                {
+                    middle = Width / 3 + (int)(clock.ElapsedMilliseconds / 4 % (Width / 3));
+                    backing.Refresh();
+                };
+                foreach (bool compact in new[] { true, false })
+                {
+                    if (!compact)
+                    {
+                        var location = Location;
+                        View.Compact = false;
+                        ReleaseBackdrop();
+                        ApplyAppearance(false);
+                        Location = location;
+                        bounds = Rectangle.Inflate(Bounds, pad, pad);
+                        backing.Bounds = bounds;
+                        right = Width - pad;
+                    }
+                    MeasureGlassFrames(moveStripe, 8);
+                    MeasureIdleGlass();
+                    MeasureIndependentStripes(backing.Handle, bounds.Size, pad, left, right);
+                    backing.Bounds = new Rectangle(bounds.Left - Width / 3, bounds.Top,
+                        bounds.Width + Width * 2 / 3, bounds.Height);
+                    backing.Refresh();
+                    MeasureGlassFrames(() =>
+                    {
+                        int travel = Width / 3;
+                        int position = (int)(clock.ElapsedMilliseconds % (travel * 2));
+                        backing.Left = bounds.Left - Math.Abs(position - travel);
+                    }, 1);
+                    backing.Bounds = bounds;
+                }
+                Close();
+            }
+        }
+
+        private void CheckGlassEditor(int boundary, int middle, int y)
+        {
+            int step = 0, flat = 0, clear = 0;
+            int[] unbent = null;
+            Exception failure = null;
+            Func<int, int, int> screenPixel = (x, row) =>
+            {
+                using (var image = new Bitmap(1, 1))
+                using (var g = Graphics.FromImage(image))
+                {
+                    g.CopyFromScreen(PointToScreen(new Point(x, row)), Point.Empty, image.Size);
+                    return image.GetPixel(0, 0).R;
+                }
+            };
+            using (var drive = new System.Windows.Forms.Timer { Interval = 170 })
+            {
+                drive.Tick += (s, e) =>
+                {
+                    var panel = Application.OpenForms.Cast<Form>().Single(f => f.Text == "紧凑版玻璃强度");
+                    try
+                    {
+                        if (panel.Bounds.IntersectsWith(Bounds)) throw new InvalidOperationException("editor covers island");
+                        var sliders = panel.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName);
+                        var transmission = sliders["中央透景"];
+                        var bend = sliders["两侧折射"];
+                        int x = middle + Px(28), clean = Height - Px(4);
+                        if (step == 0) { transmission.Value = 0; bend.Value = 0; }
+                        if (step == 1) { flat = screenPixel(x, clean); transmission.Value = 100; }
+                        if (step == 2)
+                        {
+                            clear = screenPixel(x, clean);
+                            if (Math.Abs(clear - flat) < 35) throw new InvalidOperationException("transmission preview did not change on screen");
+                            unbent = Enumerable.Range(boundary, Px(14)).Select(i => screenPixel(i, y)).ToArray();
+                            bend.Value = 100;
+                        }
+                        if (step == 3)
+                        {
+                            if (Math.Abs(clear - screenPixel(x, clean)) > 3 || !unbent.Where((v, i) =>
+                                Math.Abs(v - screenPixel(boundary + i, y)) > 40).Any())
+                                throw new InvalidOperationException("refraction preview did not independently change the shoulder");
+                            panel.Close();
+                        }
+                        step++;
+                    }
+                    catch (Exception ex) { failure = ex; panel.Close(); }
+                };
+                drive.Start();
+                var appearance = menu.Items.OfType<ToolStripMenuItem>().Single(x => x.Text == "词岛外观");
+                appearance.DropDownItems.OfType<ToolStripMenuItem>().Single(x => x.Text == "紧凑版玻璃强度…").PerformClick();
+                drive.Stop();
+            }
+            if (failure != null) throw new InvalidOperationException("glass panel", failure);
+            if (step != 4) throw new InvalidOperationException("glass panel was not exercised");
+            var saved = Library.Load(settingsPath).View;
+            if (saved.GlassRefraction != 100 || saved.GlassTransmission != 100)
+                throw new InvalidOperationException("glass strength not saved on close");
+            Console.WriteLine("Live slider screen test: center red {0} -> {1}, independent shoulder displacement and persistence passed", flat, clear);
+            View.GlassTransmission = 48;
+            View.GlassRefraction = 50;
+        }
+
+        private int testGlassSamples, testGlassChanges;
+        partial void OnGlassSample(bool changed)
+        {
+            testGlassSamples++;
+
+            if (changed) testGlassChanges++;
+        }
+
+        private void MeasureIdleGlass()
+        {
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 1000) { Application.DoEvents(); Thread.Sleep(1); }
+            int start = testGlassSamples, changes = testGlassChanges;
+            watch.Restart();
+            while (watch.ElapsedMilliseconds < 1200) { Application.DoEvents(); Thread.Sleep(1); }
+            Console.WriteLine("Idle {0}: {1:F1} samples/s, {2} changes", View.Compact ? "compact" : "wide",
+                (testGlassSamples - start) / watch.Elapsed.TotalSeconds, testGlassChanges - changes);
+            if (FollowGlassMotion || testGlassSamples - start > 25 || testGlassSamples == start)
+                throw new InvalidOperationException("idle sampling should be low but continue");
+        }
+
+        private void MeasureIndependentStripes(IntPtr window, Size size, int pad, int left, int right)
+        {
+            int width = size.Width - 2 * pad, draws = 0;
+            using (var stop = new ManualResetEvent(false))
+            {
+                // A video or another application presents independently of the island's message pump.
+                var producer = new Thread(() =>
+                {
+                    using (var frame = new Bitmap(size.Width, size.Height))
+                    using (var buffer = Graphics.FromImage(frame))
+                    using (var surface = Graphics.FromHwnd(window))
+                    {
+                        var watch = Stopwatch.StartNew();
+                        do
+                        {
+                            int middle = width / 3 + (int)(watch.ElapsedMilliseconds / 4 % (width / 3));
+                            buffer.Clear(Color.White);
+                            buffer.FillRectangle(Brushes.Black, pad + left, 0, middle - left, size.Height);
+                            buffer.FillRectangle(Brushes.Black, pad + right, 0, size.Width - pad - right, size.Height);
+                            surface.DrawImageUnscaled(frame, 0, 0);
+                            Interlocked.Increment(ref draws);
+                        } while (!stop.WaitOne(1));
+                    }
+                }) { IsBackground = true };
+                producer.Start();
+                try { MeasureGlassFrames(null, 1, () => Volatile.Read(ref draws)); }
+                finally { stop.Set(); producer.Join(); }
+            }
+        }
+
+        private void MeasureGlassFrames(Action moveBackdrop, int sourceInterval, Func<int> independentDraws = null)
+        {
+            using (var monitor = new DisplayFrameClock())
+            {
+                string device = Screen.FromControl(this).DeviceName;
+                monitor.SelectOutput(device, 0);
+                Console.WriteLine("Target display {0}: {1} Hz, output clock available: {2}", device, monitor.RefreshHz, monitor.HasOutputClock);
+            }
+            var times = new List<double>();
+            int revision = -1;
+            PaintEventHandler painted = (s, e) =>
+            {
+                if (backdrop == null || revision == testGlassChanges || !e.ClipRectangle.Contains(Width / 2, Height / 2)) return;
+                revision = testGlassChanges;
+                times.Add(clock.Elapsed.TotalMilliseconds);
+            };
+            Paint += painted;
+            var run = Stopwatch.StartNew();
+            double nextMove = 0;
+            int sources = 0, samples = testGlassSamples, changes = testGlassChanges;
+            while (run.ElapsedMilliseconds < 2500)
+            {
+                if (moveBackdrop != null && run.Elapsed.TotalMilliseconds >= nextMove)
+                { moveBackdrop(); sources++; nextMove = run.Elapsed.TotalMilliseconds + sourceInterval; }
+                Application.DoEvents();
+                Thread.Sleep(1);
+            }
+            Paint -= painted;
+            if (independentDraws != null) sources = independentDraws();
+            if (times.Count < 5 || !FollowGlassMotion) throw new InvalidOperationException("glass failed to follow moving background");
+            var gaps = times.Skip(1).Select((t, i) => t - times[i]).OrderBy(x => x).ToArray();
+            Console.WriteLine("Moving {0}, stripe interval {1} ms: {2:F1} source draws/s, {3:F1} samples/s, {4:F1} distinct painted fps, p95 {5:F1} ms, {6:F1} source changes captured/s",
+                View.Compact ? "compact" : "wide", sourceInterval, sources / run.Elapsed.TotalSeconds,
+                (testGlassSamples - samples) / run.Elapsed.TotalSeconds, 1000 / gaps.Average(), gaps[(int)Math.Ceiling(gaps.Length * .95) - 1],
+                (testGlassChanges - changes) / run.Elapsed.TotalSeconds);
+        }
+
         internal void MeasureAppearanceFrames()
         {
             nextRead = long.MaxValue;
@@ -71,8 +346,9 @@ namespace StillLyrics
 
         internal void MeasureLyricFrames()
         {
+            if (View.Compact && !animationsAllowed) return;
             nextRead = long.MaxValue;
-            View.TwoLines = View.Translation = true;
+            View.TwoLines = View.Translation = !View.Compact;
             track = new Playback { Artist = "测试", Title = "双行换句", Duration = 15, Playing = true };
             var rows = Enumerable.Range(0, 7).Select(i => "[00:0" + i + ".00]第" + i + "句");
             var translations = Enumerable.Range(3, 4).Select(i => "[00:0" + i + ".00]译文" + i);
@@ -86,7 +362,7 @@ namespace StillLyrics
             {
                 double now = clock.Elapsed.TotalMilliseconds;
                 var outgoing = lineTransition.Outgoing;
-                if (!e.ClipRectangle.Contains(TextColumn.Left + TextColumn.Width / 2, Px(42))) return;
+                if (!e.ClipRectangle.Contains(TextColumn.Left + TextColumn.Width / 2, View.Compact ? Height / 2 : Px(42))) return;
                 if (outgoing == null || lineTransition.Progress(clock.ElapsedMilliseconds) >= 1) return;
                 if (outgoing == previous)
                     (lineTransition.PromotePreview ? previewGaps : translationGaps).Add(now - lastPaint);
@@ -99,8 +375,12 @@ namespace StillLyrics
                 deadline.Start();
                 Application.Run(this);
             }
-            ReportFrameIntervals("lyric preview", previewGaps);
-            ReportFrameIntervals("lyric translation", translationGaps);
+            if (View.Compact) ReportFrameIntervals("compact single line", translationGaps);
+            else
+            {
+                ReportFrameIntervals("lyric preview", previewGaps);
+                ReportFrameIntervals("lyric translation", translationGaps);
+            }
         }
 
         private static void ReportFrameIntervals(string mode, List<double> gaps)
@@ -120,6 +400,7 @@ namespace StillLyrics
             var watch = new Stopwatch();
             Paint += (s, e) =>
             {
+                if (!e.ClipRectangle.Contains(Width / 2, Height / 2)) return;
                 if (watch.IsRunning && notice.Active && watch.ElapsedMilliseconds < NoticeMotionMs)
                     times.Add(watch.Elapsed.TotalMilliseconds);
                 if (noticeExitStart.HasValue) exitTimes.Add(clock.Elapsed.TotalMilliseconds);
@@ -142,8 +423,8 @@ namespace StillLyrics
                         watch.Stop();
                         if (times.Count < 2) throw new InvalidOperationException("No active notice paint samples.");
                         var gaps = times.Skip(1).Select((t, i) => t - times[i]).OrderBy(t => t).ToArray();
-                        Console.WriteLine("run {0}: {1} paints, {2:F1} fps, p95 interval {3:F2} ms", ++runs, times.Count,
-                            1000 / gaps.Average(), gaps[(int)Math.Ceiling(gaps.Length * .95) - 1]);
+                        Console.WriteLine("run {0}: {1} paints, {2:F1} fps, p95 interval {3:F2} ms, longest {4:F2} ms", ++runs, times.Count,
+                            1000 / gaps.Average(), gaps[(int)Math.Ceiling(gaps.Length * .95) - 1], gaps.Last());
                         BeginNoticeExit();
                         if (!noticeExitStart.HasValue) throw new InvalidOperationException("exit did not start");
                         exitTimes.Add(clock.Elapsed.TotalMilliseconds);
@@ -151,11 +432,283 @@ namespace StillLyrics
                     }
                     times.Clear();
                     watch.Restart();
-                    PresentNotice(null, null, true, true);
+                    bool demo = WeChatWindow.IsOnDesktop();
+                    Console.WriteLine("Notice benchmark: {0}", demo ? "demo (WeChat visible)" : "taskbar card with desktop checks");
+                    PresentNotice(null, null, true, demo);
                 };
                 step.Start();
                 Application.Run(this);
             }
+        }
+
+        internal void CheckProgressAndFont()
+        {
+            View.Family = "Arial";
+            View.FontSize = 20;
+            View.Italic = true;
+            View.Bold = false;
+            ApplyAppearance(false);
+            if (lyricFont.FontFamily.Name != View.Family || !lyricFont.Italic || lyricFont.Bold ||
+                Math.Abs(lyricFont.SizeInPoints - 20) > .01 || TextColumn.Height < lyricFont.Height)
+                throw new InvalidOperationException("compact font selection or layout");
+            track = new Playback { Title = "First", Artist = "Test", Duration = 200, Position = 40, Playing = true };
+            playbackClock.Observe(track, clock.ElapsedMilliseconds - 10000);
+            UpdateText();
+            var bar = ProgressBounds;
+            if (Math.Abs(progressPixels - bar.Width * .25) > 1) throw new InvalidOperationException("playing progress");
+            track = new Playback { Title = "First", Artist = "Test", Duration = 200, Position = 120, Playing = false };
+            playbackClock.Observe(track, clock.ElapsedMilliseconds - 10000);
+            UpdateText();
+            if (Math.Abs(progressPixels - bar.Width * .6) > 1) throw new InvalidOperationException("paused seek progress");
+            using (var frame = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(frame, ClientRectangle);
+                int y = bar.Top + bar.Height / 2;
+                if (frame.GetPixel(bar.Left, y).ToArgb() == frame.GetPixel(bar.Right, y).ToArgb() ||
+                    elapsedSeconds != 120 || TimeLabel(totalSeconds - elapsedSeconds) != "1:20")
+                    throw new InvalidOperationException("timeline time or played/unplayed ticks");
+            }
+            track = new Playback { Title = "Next", Artist = "Test", Duration = 180 };
+            playbackClock.Observe(track, clock.ElapsedMilliseconds);
+            UpdateText();
+            if (progressPixels != 0) throw new InvalidOperationException("next track resets progress");
+            track.Duration = 0;
+            UpdateText();
+            if (progressPixels >= 0) throw new InvalidOperationException("unknown duration hides progress");
+        }
+
+        internal void CheckLongLyrics()
+        {
+            string first = "等最后一班列车开过，";
+            string middle = "我们沿着河岸慢慢走回家，";
+            string tail = "等远处的灯光落在水面上。";
+            string sentence = first + middle + first + tail + middle + tail;
+            lyrics = Lyrics.Parse("[00:02.00]<00:02.00>" + first + middle + first +
+                "<00:11.00>" + tail + middle + "<00:15.00>" + tail + "\n[00:22.00]下一句");
+            track = new Playback { Artist = "Test", Title = "Long lyric", Duration = 30, Position = 16 };
+            playbackClock.Observe(track, clock.ElapsedMilliseconds);
+            View.Compact = true;
+            ApplyAppearance(false);
+            UpdateText();
+            var layout = lyricLayout;
+            int row = lyricRow;
+            if (row <= 0 || layout.Rows[row].Start < first.Length || lastLine != sentence)
+                throw new InvalidOperationException("timed long lyric must display its later phrase");
+            compactReveal = 1;
+            UpdateText();
+            if (lyricLayout != layout || lyricRow != row) throw new InvalidOperationException("Shift reflow lost active phrase");
+            using (var frame = new Bitmap(Width, Height)) DrawToBitmap(frame, ClientRectangle);
+            track.Position = 2;
+            playbackClock.Observe(track, clock.ElapsedMilliseconds);
+            UpdateText();
+            if (lyricRow != 0) throw new InvalidOperationException("backward seek must restore the opening phrase");
+            track.Position = 16;
+            playbackClock.Observe(track, clock.ElapsedMilliseconds);
+            UpdateText();
+            if (lyricRow != row) throw new InvalidOperationException("paused forward seek must restore current phrase");
+            View.Compact = false;
+            lyrics = Lyrics.Parse("[00:02.00]" + sentence + "\n[00:22.00]Next");
+            ApplyAppearance(false);
+            if (lyricLayout.RowsPerPage != 2 || lyricLayout.Rows.Count <= 2 || lyricRow % 2 != 0 ||
+                lyricLayout.PageAt(21.99, 2, 22) + 2 < lyricLayout.Rows.Count)
+                throw new InvalidOperationException("wide untimed lyric must wrap before advancing to later pages");
+            using (var frame = new Bitmap(Width, Height)) DrawToBitmap(frame, ClientRectangle);
+            using (var g = CreateGraphics())
+            {
+                var en = new LyricLayout(g, new Line { Text = "Under the willow tree we waited for the morning light" },
+                    lyricFont, smallLyricFont, (int)Math.Ceiling(g.MeasureString("Under the willow", lyricFont).Width), 1);
+                for (int i = 1; i < en.Rows.Count; i++)
+                    if (en.Line.Text[en.Rows[i].Start - 1] != ' ') throw new InvalidOperationException("English word was split");
+                var small = new Line { Text = "Almost fits in a single row" };
+                var fitted = new LyricLayout(g, small, lyricFont, smallLyricFont, (int)Math.Ceiling(g.MeasureString(small.Text, smallLyricFont).Width), 1);
+                if (fitted.Rows.Count != 1 || !fitted.Smaller) throw new InvalidOperationException("slight overflow should use the smaller font");
+            }
+        }
+
+        internal void HoldShiftInFixture() { shiftHeld = () => true; }
+
+        private void CheckTransportHover(Form behind, Button backgroundButton)
+        {
+            bool shift = false;
+            shiftHeld = () => shift;
+            int calls = 0, direction = 0;
+            bool requestedPlay = false;
+            sendTransport = (d, play) =>
+            {
+                direction = d;
+                requestedPlay = play;
+                Interlocked.Increment(ref calls);
+                return System.Threading.Tasks.Task.FromResult(true);
+            };
+            bool compact = View.Compact;
+            double now = 3000;
+            foreach (bool layout in new[] { false, true })
+            {
+                View.Compact = layout;
+                ApplyAppearance(false);
+                behind.Bounds = Bounds;
+                var lyricsPoint = PointToScreen(new Point(Width / 2, TextColumn.Height / 2));
+                var coverPoint = PointToScreen(new Point(CoverBounds.Left + CoverBounds.Width / 2, CoverBounds.Top + CoverBounds.Height / 2));
+                var scalePoint = PointToScreen(new Point(Width / 2, ProgressBounds.Top + ProgressBounds.Height / 2));
+                foreach (var point in new[] { lyricsPoint, coverPoint, scalePoint })
+                {
+                    shift = false;
+                    RefreshVisibility(point, now += 300, false);
+                    RefreshVisibility(point, now += 300, false);
+                    if (Visible) throw new InvalidOperationException("plain island hover must finish hiding");
+                    shift = true;
+                    RefreshVisibility(point, now += 300, false);
+                    RefreshVisibility(point, now += 300, false);
+                    if (!Visible || passMouse || !previous.Visible || !nextSong.Visible || (layout && !compactControlsOpen))
+                        throw new InvalidOperationException("Shift must expose transport from anywhere on the hidden island");
+                    RefreshVisibility(lyricsPoint, now += 300, false);
+                    if (passMouse || (layout && !compactControlsOpen)) throw new InvalidOperationException("crossing lyrics must keep controls open");
+                    shift = false;
+                    RefreshVisibility(lyricsPoint, now += 300, false);
+                    if (WindowFromPoint(lyricsPoint) != backgroundButton.Handle || compactControlsOpen)
+                        throw new InvalidOperationException("releasing Shift over lyrics must pass hits through during fade");
+                }
+                foreach (var control in new[] { previous, transport, transport, nextSong })
+                {
+                    var point = PointToScreen(new Point(control.Left + control.Width / 2, control.Top + control.Height / 2));
+                    shift = false;
+                    RefreshVisibility(point, now += 300, false);
+                    if (WindowFromPoint(point) != backgroundButton.Handle) throw new InvalidOperationException("plain transport hover must pass hits to background");
+                    RefreshVisibility(point, now += 300, false);
+                    if (Visible) throw new InvalidOperationException("plain transport hover must hide the island");
+                    shift = true;
+                    RefreshVisibility(point, now += 300, false);
+                    RefreshVisibility(point, now += 300, false);
+                    if (WindowFromPoint(point) != control.Handle) throw new InvalidOperationException("stationary Shift must reveal the selected transport button");
+                    int before = calls;
+                    shift = false;
+                    control.PerformClick();
+                    if (sendingControl) throw new InvalidOperationException("release before click must suppress media command");
+                    shift = true;
+                    control.PerformClick();
+                    var wait = Stopwatch.StartNew();
+                    while (sendingControl && wait.ElapsedMilliseconds < 2500) { Application.DoEvents(); Thread.Sleep(5); }
+                    if (sendingControl || calls != before + 1 || direction != (control == previous ? -1 : control == nextSong ? 1 : 0))
+                        throw new InvalidOperationException("Shift click must send the selected command once");
+                    if (control == transport)
+                    {
+                        if (requestedPlay == track.Playing) throw new InvalidOperationException("incorrect play or pause request");
+                        track.Playing = requestedPlay;
+                        RefreshTransport();
+                    }
+                }
+            }
+            View.Compact = compact;
+            ApplyAppearance(false);
+        }
+
+        internal void CheckScrubbing()
+        {
+            var song = new Playback { Title = "Phone fixture", Artist = "Test", Duration = 200, Position = 20 };
+            int sessionCalls = 0, sliderCalls = 0, received = -1;
+            bool acceptSession = false;
+            seekPlayer = (item, seconds) =>
+            {
+                Interlocked.Increment(ref sessionCalls);
+                return System.Threading.Tasks.Task.FromResult(acceptSession);
+            };
+            seekSlider = (item, seconds) =>
+            {
+                received = item == song ? seconds : -1;
+                Interlocked.Increment(ref sliderCalls);
+                return true;
+            };
+            track = song;
+            playbackClock.Observe(track, clock.ElapsedMilliseconds);
+            View.HideFullscreen = View.HidePaused = false;
+            nextRead = long.MaxValue;
+            Show();
+            Application.DoEvents();
+            timer.Stop();
+            var bar = ProgressBounds;
+            Func<int, MouseEventArgs> mouse = x => new MouseEventArgs(MouseButtons.Left, 1, x, bar.Top + bar.Height / 2, 0);
+            var target = mouse(bar.Left + 3 * bar.Width / 4);
+            bool shift = false;
+            shiftHeld = () => shift;
+            View.HoverHide = true;
+            Location = new Point(Screen.FromControl(this).WorkingArea.Left + 100, Screen.FromControl(this).WorkingArea.Top + 160);
+            var screenPoint = PointToScreen(target.Location);
+            using (var behind = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = Bounds, TopMost = true })
+            using (var button = new Button { Dock = DockStyle.Fill })
+            {
+                behind.Controls.Add(button);
+                behind.Show();
+                SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
+                RefreshVisibility(new Point(Right + 12, Top), 1000, false);
+                RefreshVisibility(new Point(Right + 12, Top), 1400, false);
+                if (WindowFromPoint(screenPoint) != Handle) throw new InvalidOperationException("scale starts above test button");
+                RefreshVisibility(screenPoint, 1500, false);
+                if (WindowFromPoint(screenPoint) != button.Handle) throw new InvalidOperationException("scale must pass hits to underlying button during fade");
+                OnMouseDown(target);
+                if (scrubTrack != null || dragging) throw new InvalidOperationException("ordinary click must not grab the scale");
+                RefreshVisibility(screenPoint, 1800, false);
+                if (Visible) throw new InvalidOperationException("scale must hide on plain hover");
+                shift = true;
+                RefreshVisibility(screenPoint, 1900, false);
+                RefreshVisibility(screenPoint, 2150, false);
+                if (!Visible || WindowFromPoint(screenPoint) != Handle) throw new InvalidOperationException("Shift must reveal the scale under a stationary pointer");
+                OnMouseDown(target);
+                shift = false;
+                RefreshVisibility(screenPoint, 2200, false);
+                if (scrubTrack != song || passMouse) throw new InvalidOperationException("releasing Shift must preserve an active drag");
+                CancelScrub();
+                RefreshVisibility(screenPoint, 2250, false);
+                if (!passMouse) throw new InvalidOperationException("scale must release hits after drag");
+                CheckTransportHover(behind, button);
+            }
+            View.HoverHide = false;
+            RefreshVisibility(screenPoint, 2600, false);
+            RefreshVisibility(screenPoint, 2850, false);
+            var originalBounds = Bounds;
+            OnMouseDown(mouse(bar.Left));
+            OnMouseMove(mouse(bar.Right + 20));
+            if (elapsedSeconds != 200 || sessionCalls != 0 || sliderCalls != 0 || Bounds != originalBounds)
+                throw new InvalidOperationException("drag must clamp and preview without sending");
+            OnMouseUp(target);
+            WaitForSeekReply();
+            if (sessionCalls != 1 || sliderCalls != 1 || Math.Abs(received - 150) > 1 || pendingSeek != song || song.Playing)
+                throw new InvalidOperationException("release must seek the paused recording via fallback");
+            ObserveSeek(song);
+            if (pendingSeek == null || elapsedSeconds != received)
+                throw new InvalidOperationException("stale readback must not snap the dial back");
+            var reply = new Playback { Title = song.Title, Artist = song.Artist, Duration = 200, Position = received };
+            ObserveSeek(reply);
+            playbackClock.Observe(reply, clock.ElapsedMilliseconds);
+            if (pendingSeek != null) throw new InvalidOperationException("matching readback must finish seek");
+            OnMouseDown(target);
+            ObserveSeek(new Playback { Title = "Another track" });
+            OnMouseUp(target);
+            if (sessionCalls != 1 || sliderCalls != 1 || pendingSeek != null || scrubTrack != null)
+                throw new InvalidOperationException("track change during drag must cancel seek");
+            acceptSession = true;
+            OnMouseDown(target);
+            OnMouseUp(target);
+            WaitForSeekReply();
+            if (sessionCalls != 2 || sliderCalls != 1) throw new InvalidOperationException("accepted seek must wait for readback");
+            confirmSeekBy = clock.ElapsedMilliseconds - 1;
+            CheckSeekConfirmation();
+            WaitForSeekReply();
+            if (sliderCalls != 2) throw new InvalidOperationException("missing readback must try the desktop slider once");
+            reply.Playing = true;
+            reply.Position += 3;
+            ObserveSeek(reply);
+            if (pendingSeek != null) throw new InvalidOperationException("playing readback must allow elapsed time");
+        }
+
+        private void WaitForSeekReply()
+        {
+            var watch = Stopwatch.StartNew();
+            while (confirmSeekBy == 0 && watch.ElapsedMilliseconds < 2500)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            if (confirmSeekBy == 0) throw new InvalidOperationException("mock seek response timed out");
         }
 
         internal void CheckLyricsDuringWeChat()
@@ -256,6 +809,7 @@ namespace StillLyrics
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
                 var frameSettings = new Library();
+                frameSettings.View.Compact = false;
                 frameSettings.View.HoverHide = frameSettings.View.HideFullscreen = false;
                 using (var island = new Island(frameSettings, Path.Combine(Path.GetTempPath(), "StillLyricsFrameCheck.json")))
                     island.MeasureNoticeFrames();
@@ -395,6 +949,7 @@ namespace StillLyrics
                     Check(!WeChatWindow.IsExposedOnDesktop(chat.Handle), "hidden chat");
                 }
                 var settings = new Library();
+                settings.View.Compact = false;
                 settings.View.DockTop = false;
                 settings.View.HideFullscreen = false;
                 settings.View.X = 120;
@@ -427,6 +982,7 @@ namespace StillLyrics
                     Check(!island.Visible, "fade-out completes");
                     island.RefreshVisibility(hover, 1700);
                     Check(!island.Visible, "hover remains hidden");
+                    island.HoldShiftInFixture();
                     island.RefreshVisibility(buttonPoint, 1800);
                     island.RefreshVisibility(buttonPoint, 1890);
                     Check(island.Visible && island.Opacity > 0 && island.Opacity < 1, "visible fade-in");
@@ -479,6 +1035,36 @@ namespace StillLyrics
                     behavior.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "恢复到主屏顶部").PerformClick();
                     var screen = Screen.PrimaryScreen;
                     Check(island.Top >= screen.WorkingArea.Top && (screen.WorkingArea.Top == screen.Bounds.Top || island.Top > screen.WorkingArea.Top), "reset clears top taskbar");
+                    var compact = look.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("紧凑灵动岛"));
+                    var wide = island.Size;
+                    compact.PerformClick();
+                    var notch = island.Bounds;
+                    Check(notch.Height < wide.Height && notch.Width < wide.Width && notch.Top == screen.Bounds.Top,
+                        "compact notch docks at the screen edge over the top taskbar");
+                    int shoulder = (int)Math.Ceiling(notch.Height * .24);
+                    foreach (int edgeX in new[] { shoulder, notch.Width - shoulder - 1 })
+                    {
+                        Check(island.Region.IsVisible(edgeX, 0) && !island.Region.IsVisible(edgeX, notch.Height - 2),
+                            "docked shoulders join the top edge and curve in at the bottom");
+                    }
+                    Check(!island.Region.IsVisible(2, notch.Height / 2) && !island.Region.IsVisible(notch.Width - 3, notch.Height / 2),
+                        "space outside both shoulders passes through to the taskbar");
+                    Check(island.Region.IsVisible(notch.Width / 2, 0), "notch center touches the screen edge");
+                    island.RefreshVisibility(new Point(notch.Right + 5, notch.Bottom + 5));
+                    Check(control.Visible && !buttons[0].Visible && !buttons[2].Visible, "single compact playback mark at rest");
+                    island.RefreshVisibility(island.PointToScreen(new Point(control.Left + control.Width / 2, control.Height / 2)));
+                    Check(buttons.All(b => b.Visible) && island.Bounds == notch && island.Opacity > .99, "compact controls open without resizing or hiding");
+                    island.SetCoverPalette(Color.Orange);
+                    island.AdvancePalette(350);
+                    Check(island.BackColor == Color.Orange && island.Ink == Color.Black, "light cover with black compact lyrics");
+                    island.SetCoverPalette(Color.MidnightBlue);
+                    island.AdvancePalette(350);
+                    Check(island.BackColor == Color.MidnightBlue && island.Ink == Color.White, "dark cover with white compact lyrics");
+                    island.SetCoverPalette(null);
+                    island.AdvancePalette(350);
+                    Check(island.BackColor == Color.Black && island.Ink == Color.White, "compact fallback when artwork is unavailable");
+                    compact.PerformClick();
+                    Check(island.Size == wide && buttons.All(b => b.Visible), "restoring full layout restores all controls");
                     settings.View.HidePaused = true;
                     island.RefreshVisibility(Point.Empty);
                     Check(!island.Visible, "idle hiding");
@@ -507,6 +1093,17 @@ namespace StillLyrics
                     island.CheckLyricsDuringWeChat();
                     island.Close();
                 }
+                var compactSettings = new Library();
+                using (var progressIsland = new Island(new Library(), path))
+                {
+                    progressIsland.CheckProgressAndFont();
+                    progressIsland.CheckScrubbing();
+                    progressIsland.CheckLongLyrics();
+                    progressIsland.Close();
+                }
+                compactSettings.View.HoverHide = compactSettings.View.HideFullscreen = false;
+                using (var island = new Island(compactSettings, path))
+                    island.MeasureLyricFrames();
                 if (File.Exists(path)) File.Delete(path);
                 using (var picker = new VersionPicker(sample, true, true))
                 {
@@ -517,7 +1114,11 @@ namespace StillLyrics
                 }
             }
 
-            if (args.Contains("--frost")) CheckFrostedWindow(path);
+            if (args.Contains("--frost"))
+            {
+                CheckFrostedWindow(path);
+                using (var island = new Island(new Library(), path)) island.CheckCompactGlass();
+            }
 
             if (args.Contains("--online"))
             {
@@ -588,6 +1189,7 @@ namespace StillLyrics
         private static void CheckFrostedWindow(string path)
         {
             var lib = new Library();
+            lib.View.Compact = false;
             var area = Screen.PrimaryScreen.WorkingArea;
             lib.View.X = area.Left + 70;
             lib.View.Y = area.Bottom - 170;

@@ -2,7 +2,9 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Automation;
 using System.Windows.Forms;
@@ -29,18 +31,32 @@ namespace StillLyrics
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string title);
 
-        private static bool IsWeChat(IntPtr window)
+        [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW", ExactSpelling = true, SetLastError = true)]
+        private static extern bool QueryImageName(IntPtr process, uint flags, StringBuilder name, ref int length);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+
+        internal static bool IsWeChat(IntPtr window)
         {
             int pid;
             if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0) return false;
+            // Process.ProcessName on .NET Framework can enumerate the whole process table per window.
+            var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (process == IntPtr.Zero) return false;
             try
             {
-                using (var process = Process.GetProcessById(pid))
-                    return WeChatNotice.MatchesApp(process.ProcessName, null);
+                int length = 512;
+                var path = new StringBuilder(length);
+                if (!QueryImageName(process, 0, path, ref length))
+                {
+                    if (Marshal.GetLastWin32Error() != 122) return false;
+                    length = 32768;
+                    path.EnsureCapacity(length);
+                    if (!QueryImageName(process, 0, path, ref length)) return false;
+                }
+                return WeChatNotice.MatchesApp(Path.GetFileNameWithoutExtension(path.ToString()), null);
             }
-            catch (ArgumentException) { return false; }
-            catch (InvalidOperationException) { return false; }
-            catch (Win32Exception) { return false; }
+            finally { CloseHandle(process); }
         }
 
         internal static bool IsExposedOnDesktop(IntPtr window)

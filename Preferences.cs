@@ -14,6 +14,7 @@ namespace StillLyrics
         public bool WeChatSystemNotifications { get; set; }
         public bool WeChatPreview { get; set; }
         public bool DockTop { get; set; }
+        public bool Compact { get; set; }
         public bool HidePaused { get; set; }
         public bool HideFullscreen { get; set; }
         public bool TwoLines { get; set; }
@@ -22,11 +23,14 @@ namespace StillLyrics
         public bool CenterText { get; set; }
         public bool ShowTransport { get; set; }
         public bool Glass { get; set; }
+        public int GlassTransmission { get; set; }
+        public int GlassRefraction { get; set; }
         public bool ShowCover { get; set; }
         public bool Translation { get; set; }
         public bool Karaoke { get; set; }
         public bool InfoOnly { get; set; }
         public bool Bold { get; set; }
+        public bool Italic { get; set; }
         public string Family { get; set; }
         public float FontSize { get; set; }
         public int Zoom { get; set; }
@@ -40,11 +44,13 @@ namespace StillLyrics
         public Preferences()
         {
             HoverHide = DockTop = HideFullscreen = Karaoke = Translation = Bold = true;
-            AnimateLines = true;
+            Compact = AnimateLines = true;
             WeChatAlerts = true;
             CoverColors = true;
             CenterText = ShowTransport = ShowCover = true;
             Glass = true;
+            GlassTransmission = 48;
+            GlassRefraction = 50;
             Zoom = Alpha = 100;
             Family = "Microsoft YaHei UI";
             FontSize = 11f;
@@ -83,6 +89,8 @@ namespace StillLyrics
                 throw new InvalidDataException("设置文件格式无效。");
             data.View.Zoom = Math.Max(60, Math.Min(180, data.View.Zoom));
             data.View.Alpha = Math.Max(30, Math.Min(100, data.View.Alpha));
+            data.View.GlassTransmission = Math.Max(0, Math.Min(100, data.View.GlassTransmission));
+            data.View.GlassRefraction = Math.Max(0, Math.Min(100, data.View.GlassRefraction));
             data.View.FontSize = Math.Max(8, Math.Min(22, data.View.FontSize));
             return data;
         }

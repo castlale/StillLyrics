@@ -15,25 +15,39 @@ namespace StillLyrics
         private bool sendingControl;
         private bool? expectedPlaying;
         private long confirmUntil;
+        private Func<int, bool, Task<bool>> sendTransport = (direction, play) =>
+            direction == 0 ? BackgroundPlayback.SetPlaying(play) : BackgroundPlayback.Skip(direction > 0);
 
         private Rectangle CoverBounds
         {
-            get { return new Rectangle(Width - Px(60), (Height - Px(44)) / 2, Px(44), Px(44)); }
+            get
+            {
+                int size = Px(View.Compact ? 23 : 44);
+                return new Rectangle(Width - size - Px(View.Compact ? 21 : 16), (Height - size - Px(TimelineHeight)) / 2, size, size);
+            }
         }
 
         internal Rectangle TextColumn
         {
-            get
+            get { return TextColumnAt(compactReveal); }
+        }
+
+        private Rectangle TextColumnAt(float reveal)
+        {
+            int left = View.ShowTransport ? Px(132) : Px(16);
+            int right = View.ShowCover ? Px(68) : Px(16);
+            if (View.Compact)
             {
-                int left = View.ShowTransport ? Px(132) : Px(16);
-                int right = View.ShowCover ? Px(68) : Px(16);
-                if (View.CenterText) left = right = Math.Max(left, right);
-                return new Rectangle(left, 0, Math.Max(1, Width - left - right), Height);
+                left = View.ShowTransport ? Px(53) + (int)Math.Round(Px(39) * reveal) : Px(18);
+                right = Px(View.ShowCover ? 50 : 18);
             }
+            if (View.CenterText) left = right = Math.Max(left, right);
+            return new Rectangle(left, 0, Math.Max(1, Width - left - right), Height - Px(TimelineHeight));
         }
 
         private void InitializeTransport()
         {
+            compactLogoTimer.Tick += (s, e) => transport.Invalidate();
             SetupButton(previous, -1, "上一首");
             SetupButton(transport, 0, "播放 Spotify");
             SetupButton(nextSong, 1, "下一首");
@@ -57,12 +71,19 @@ namespace StillLyrics
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 int x = button.Width / 2, y = button.Height / 2;
                 bool hot = button.ClientRectangle.Contains(button.PointToClient(Cursor.Position));
+                float reveal = View.Compact ? compactReveal : 1;
+                if (View.Compact && direction == 0 && reveal < 1)
+                {
+                    PaintCompactLogo(g, x, y);
+                }
+                if (reveal == 0) return;
+                x -= direction * (int)Math.Round(Px(7) * (1 - reveal));
                 if (View.Glass && hot && button.Capture && MouseButtons == MouseButtons.Left && button.Enabled)
                     y += Math.Max(1, Px(1));
-                using (var ring = new SolidBrush(Color.FromArgb(hot && button.Enabled ? 45 : 22, Ink)))
-                using (var glyph = new SolidBrush(Color.FromArgb(button.Enabled ? 255 : 110, Ink)))
+                using (var ring = new SolidBrush(Color.FromArgb((int)((hot && button.Enabled ? 45 : 22) * reveal), Ink)))
+                using (var glyph = new SolidBrush(Color.FromArgb((int)((button.Enabled ? 255 : 110) * reveal), Ink)))
                 {
-                    int radius = Px(direction == 0 ? 17 : 13);
+                    int radius = Px(View.Compact ? 10 : direction == 0 ? 17 : 13);
                     if (direction == 0 || hot) g.FillEllipse(ring, x - radius, y - radius, radius * 2, radius * 2);
                     if (direction != 0)
                     {
@@ -80,7 +101,8 @@ namespace StillLyrics
                             new Point(x + Px(8), y), new Point(x - Px(4), y + Px(8)) });
                 }
             };
-            button.Click += (s, e) => ChangePlayback(direction);
+            button.MouseEnter += (s, e) => { if (Visible && (View.Compact || View.HoverHide)) RefreshVisibility(Cursor.Position); };
+            button.Click += (s, e) => { if (CanUsePlaybackControls) ChangePlayback(direction); };
             Controls.Add(button);
         }
 
@@ -109,7 +131,7 @@ namespace StillLyrics
             sendingControl = true;
             RefreshTransport();
             bool accepted;
-            try { accepted = await Task.Run(() => direction == 0 ? BackgroundPlayback.SetPlaying(play) : BackgroundPlayback.Skip(direction > 0)); }
+            try { accepted = await Task.Run(() => sendTransport(direction, play)); }
             catch (Exception) { accepted = false; }
             if (closed) return;
             sendingControl = false;

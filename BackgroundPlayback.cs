@@ -110,6 +110,38 @@ namespace StillLyrics
             }
         }
 
+        internal static async Task<bool> SeekSession(Playback track, int seconds)
+        {
+            try
+            {
+                using (var deadline = new CancellationTokenSource(2500))
+                {
+                    var ct = deadline.Token;
+                    var manager = await Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), ct).ConfigureAwait(false);
+                    var session = SpotifySession(manager);
+                    if (session != null && session.GetPlaybackInfo().Controls.IsPlaybackPositionEnabled)
+                    {
+                        var media = await Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
+                        var timeline = session.GetTimelineProperties();
+                        if (MatchesMedia(track, media.Title, media.Artist, timeline.EndTime.TotalSeconds) &&
+                            await Complete(session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(seconds).Ticks), ct).ConfigureAwait(false))
+                            return true;
+                    }
+                }
+            }
+            catch (Exception) { /* Connect may expose only the desktop player's seek slider. */ }
+            return false;
+        }
+
+        private static bool MatchesMedia(Playback track, string title, string artist, double duration)
+        {
+            var artists = Regex.Split((artist ?? "").Trim(), @"\s*[;、，]\s*|,\s+");
+            return string.Equals(track.Title.Trim(), (title ?? "").Trim(), StringComparison.OrdinalIgnoreCase) &&
+                (artists.Contains(track.LeadArtist, StringComparer.OrdinalIgnoreCase) ||
+                 string.Equals(artist, track.Artist, StringComparison.OrdinalIgnoreCase)) &&
+                (duration <= 0 || Math.Abs(duration - track.Duration) <= 2);
+        }
+
         internal static async Task<Bitmap> ReadCover(Playback track, CancellationToken token)
         {
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -120,14 +152,9 @@ namespace StillLyrics
                 var session = SpotifySession(sessions);
                 if (session == null) return null;
                 var media = await Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
-                var artists = Regex.Split((media.Artist ?? "").Trim(), @"\s*[;、，]\s*|,\s+");
-                if (!string.Equals(track.Title.Trim(), (media.Title ?? "").Trim(), StringComparison.OrdinalIgnoreCase) ||
-                    !(artists.Contains(track.LeadArtist, StringComparer.OrdinalIgnoreCase) ||
-                      string.Equals(media.Artist, track.Artist, StringComparison.OrdinalIgnoreCase)) ||
-                    media.Thumbnail == null) return null;
                 var timeline = session.GetTimelineProperties();
-                if (timeline != null && timeline.EndTime.TotalSeconds > 0 &&
-                    Math.Abs(timeline.EndTime.TotalSeconds - track.Duration) > 2) return null;
+                if (media.Thumbnail == null || !MatchesMedia(track, media.Title, media.Artist,
+                    timeline == null ? 0 : timeline.EndTime.TotalSeconds)) return null;
                 using (var stream = await Complete(media.Thumbnail.OpenReadAsync(), ct).ConfigureAwait(false))
                 {
                     if (stream.Size == 0 || stream.Size > 8 * 1024 * 1024) return null;

@@ -117,6 +117,39 @@ namespace StillLyrics
             catch (System.Runtime.InteropServices.COMException) { bar = null; return null; }
         }
 
+        internal static bool Seek(Playback expected, int seconds)
+        {
+            var root = FindBar();
+            if (root == null || !expected.SameRecording(new SpotifyBar { bar = root }.Read())) return false;
+            // The progress slider sits between the elapsed and duration labels. Exclude the volume slider.
+            bool afterElapsed = false;
+            RangeValuePattern range = null;
+            foreach (AutomationElement el in root.FindAll(TreeScope.Descendants, Condition.TrueCondition))
+            {
+                var type = el.Current.ControlType;
+                int time;
+                if (type == ControlType.Text && ParseTime(el.Current.Name, out time))
+                {
+                    if (afterElapsed)
+                    {
+                        if (range == null || range.Current.IsReadOnly) return false;
+                        var info = range.Current;
+                        if (info.Maximum <= info.Minimum || !expected.SameRecording(new SpotifyBar { bar = root }.Read())) return false;
+                        range.SetValue(info.Minimum + (info.Maximum - info.Minimum) * seconds / expected.Duration);
+                        return true;
+                    }
+                    afterElapsed = true;
+                }
+                else if (afterElapsed && type == ControlType.Slider)
+                {
+                    object pattern;
+                    if (range != null) return false;
+                    if (el.TryGetCurrentPattern(RangeValuePattern.Pattern, out pattern)) range = (RangeValuePattern)pattern;
+                }
+            }
+            return false;
+        }
+
         private static bool ParseTime(string text, out int seconds)
         {
             seconds = 0;

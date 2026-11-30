@@ -14,7 +14,7 @@ function Get-IslandPackage {
     Get-AppxPackage -Name $manifest.Package.Identity.Name | Where-Object { $_.Publisher -eq $manifest.Package.Identity.Publisher }
 }
 $package = Get-IslandPackage
-if (!$package -or $package.Version -lt [version]$manifest.Package.Identity.Version) {
+if (!$package -or [version]$package.Version -lt [version]$manifest.Package.Identity.Version) {
     if (!(Test-Path -LiteralPath $msix)) { throw '缺少 StillLyrics.WeChatEdition.msix。' }
     # Windows requires an elevated installer for an unsigned MSIX with executable content.
     $installer = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -PassThru -Wait -ArgumentList ('-NoProfile -ExecutionPolicy RemoteSigned -File "' + $PSCommandPath + '" -Install')

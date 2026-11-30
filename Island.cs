@@ -45,7 +45,8 @@ namespace StillLyrics
         private bool WantsCover { get { return View.ShowCover || View.CoverColors; } }
         private long nextCoverRead;
         private bool HasCover { get { return View.CoverColors && coverColor.HasValue; } }
-        internal Color Ink { get { return HasCover || PaletteAnimating ? CoverColors.Ink(BackColor) : Color.FromArgb(View.Foreground); } }
+        internal Color Ink { get { var lens = ActiveLens; return lens != null ? lens.Ink :
+            View.Compact || HasCover || PaletteAnimating ? CoverColors.Ink(BackColor) : Color.FromArgb(View.Foreground); } }
         private Playback track, recording;
         private Lyrics lyrics;
         private Edition edition;
@@ -123,9 +124,11 @@ namespace StillLyrics
         private async void Tick()
         {
             TickWeChat();
+            CheckSeekConfirmation();
             RefreshVisibility(Cursor.Position);
-            // Reuse the current frosted image while animating; resampling a newly shown window can stall the fade.
-            if (!notice.Active && fadeDuration == 0 && !PaletteAnimating) UpdateBackdrop(clock.ElapsedMilliseconds);
+            KeepAboveTopTaskbar(clock.ElapsedMilliseconds);
+            // Also probe for new movement when the display-paced loop is asleep.
+            UpdateBackdrop(clock.ElapsedMilliseconds);
             UpdateText();
             if (reading || clock.ElapsedMilliseconds < nextRead)
                 return;
@@ -143,13 +146,14 @@ namespace StillLyrics
                 else
                 {
                     misses = 0;
+                    ObserveSeek(latest);
                     playbackClock.Observe(latest, clock.ElapsedMilliseconds);
                     track = latest;
                     if (!latest.SameRecording(recording))
                     {
                         recording = latest;
                         choice = library.Choice(latest, false);
-                        ResetCover(View.Glass && View.CoverColors);
+                        ResetCover((View.Compact || View.Glass) && View.CoverColors);
                         CancelLookup();
                         ClearLive();
                         nextProbe = 0;
@@ -189,6 +193,7 @@ namespace StillLyrics
 
         private void SetIdle()
         {
+            ObserveSeek(null);
             ClearLive();
             if (recording != null) ResetCover();
             CancelLookup();
@@ -375,6 +380,7 @@ namespace StillLyrics
         private void UpdateText()
         {
             RefreshTransport();
+            UpdateProgress();
             string line = message, sub = "", info = "打开电脑版 Spotify，从手机或电脑播放";
             int highlight = 0;
             Line current = null, next = null;
@@ -418,11 +424,14 @@ namespace StillLyrics
             bool hadOutgoingLine = lineTransition.Outgoing != null;
             lineTransition.Observe(current, next, position, clock.ElapsedMilliseconds,
                 Visible && track != null && track.Playing && View.AnimateLines && animationsAllowed &&
-                !View.InfoOnly && (View.TwoLines || translation), translation, sub, highlight);
+                !View.InfoOnly && (View.Compact || View.TwoLines || translation), translation, sub, highlight);
+            bool pageChanged = UpdateLyricLayout(current, next, position);
             UpdateAnimationClock();
-            bool modeChanged = previewTranslation != translation;
+            bool timedWords = View.Karaoke && current != null && current.Words.Count > 0;
+            bool modeChanged = previewTranslation != translation || compactWordTiming != timedWords;
+            compactWordTiming = timedWords;
             previewTranslation = translation;
-            if (!modeChanged && hadOutgoingLine == (lineTransition.Outgoing != null) && line == lastLine && info == lastInfo && sub == lastSecondary && highlight == lit)
+            if (!pageChanged && !modeChanged && hadOutgoingLine == (lineTransition.Outgoing != null) && line == lastLine && info == lastInfo && sub == lastSecondary && highlight == lit)
                 return;
             bool newTitle = line != lastLine || info != lastInfo;
             lastLine = line;
@@ -438,15 +447,109 @@ namespace StillLyrics
             Invalidate();
         }
 
+        private const int TimelineHeight = 18;
+        private Font timeFont;
+        private int progressPixels = -1, elapsedSeconds = -1, totalSeconds;
+
+        private Rectangle TimelineBounds
+        {
+            get
+            {
+                int inset = Math.Max(Px(25), (int)(Height * .35f));
+                return new Rectangle(inset, Height - Px(TimelineHeight), Math.Max(0, Width - 2 * inset), Px(TimelineHeight - 3));
+            }
+        }
+
+        private Rectangle ProgressBounds
+        {
+            get
+            {
+                var row = TimelineBounds;
+                int label = Px(track != null && track.Duration >= 3600 ? 61 : 40);
+                return new Rectangle(row.Left + label, row.Top, Math.Max(0, row.Width - 2 * label), row.Height);
+            }
+        }
+
+        private void UpdateProgress()
+        {
+            var bar = ProgressBounds;
+            int filled = -1, elapsed = -1;
+            int duration = track == null ? 0 : track.Duration;
+            if (duration > 0)
+            {
+                double position = scrubTrack != null || pendingSeek != null ? seekSeconds :
+                    Math.Max(0, Math.Min(duration, playbackClock.Position(clock.ElapsedMilliseconds)));
+                filled = (int)Math.Round(bar.Width * position / duration);
+                elapsed = (int)position;
+            }
+            if (filled == progressPixels && elapsed == elapsedSeconds && duration == totalSeconds) return;
+            progressPixels = filled;
+            elapsedSeconds = elapsed;
+            totalSeconds = duration;
+            if (Visible && !notice.Active) Invalidate(TimelineBounds);
+        }
+
+        private static string TimeLabel(int seconds)
+        {
+            return seconds >= 3600 ? string.Format("{0}:{1:00}:{2:00}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                : string.Format("{0}:{1:00}", seconds / 60, seconds % 60);
+        }
+
+        private void PaintProgress(Graphics g)
+        {
+            var bar = ProgressBounds;
+            if (elapsedSeconds < 0 || totalSeconds <= 0 || bar.Width == 0 || !g.IsVisible(TimelineBounds)) return;
+            var row = TimelineBounds;
+            float y = row.Top + row.Height * .53f;
+            float head = bar.Left + progressPixels;
+            int step = 1;
+            double minimum = (double)totalSeconds * Px(5) / bar.Width;
+            foreach (int interval in TickIntervals)
+                if (interval >= minimum) { step = interval; break; }
+            if (minimum > TickIntervals[TickIntervals.Length - 1]) step = (int)Math.Ceiling(minimum);
+            var accent = CompactColor(Ink.GetBrightness() > .5f ? Color.FromArgb(255, 191, 102) : Color.FromArgb(137, 52, 25), Ink, 3);
+            using (var past = new Pen(Color.FromArgb(190, Ink), Math.Max(1, Px(1))))
+            using (var future = new Pen(Color.FromArgb(90, Ink), past.Width))
+            using (var needle = new SolidBrush(accent))
+            using (var digits = new SolidBrush(Ink))
+            using (var fmt = new StringFormat(StringFormatFlags.NoWrap))
+            {
+                fmt.LineAlignment = StringAlignment.Center;
+                g.DrawString(TimeLabel(elapsedSeconds), timeFont, digits, new RectangleF(row.Left, row.Top, bar.Left-row.Left, row.Height), fmt);
+                fmt.Alignment = StringAlignment.Far;
+                g.DrawString("−" + TimeLabel(totalSeconds - elapsedSeconds), timeFont, digits,
+                    new RectangleF(bar.Right, row.Top, row.Right-bar.Right, row.Height), fmt);
+                for (long sec = 0; sec <= totalSeconds; sec += step)
+                {
+                    float x = bar.Left + bar.Width * (sec / (float)totalSeconds);
+                    int tick = Px(sec % 60 == 0 ? 7 : sec % 15 == 0 ? 5 : 3);
+                    g.DrawLine(x <= head ? past : future, x, y-tick/2f, x, y+tick/2f);
+                }
+                float tip = Px(3);
+                g.FillPolygon(needle, new[] { new PointF(head-tip, y-Px(6)), new PointF(head+tip, y-Px(6)), new PointF(head, y-Px(2)) });
+                g.FillRectangle(needle, head-past.Width/2, y-Px(3), past.Width, Px(8));
+            }
+        }
+
+        private static readonly int[] TickIntervals = { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600 };
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            SyncEdge();
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             if (notice.Active && !noticeExitStart.HasValue)
             {
                 PaintNotice(g, NoticeAnimationAge());
+                return;
+            }
+            if (View.Compact)
+            {
+                PaintCompact(g);
+                PaintProgress(g);
+                if (noticeExitStart.HasValue) PaintNotice(g, exitCardAge);
                 return;
             }
             using (var accent = new SolidBrush(HasCover ? Ink : Color.FromArgb(View.Accent)))
@@ -469,16 +572,18 @@ namespace StillLyrics
                 if (View.ShowCover && coverImage != null)
                     g.DrawImage(coverImage, CoverBounds);
                 bool two = View.InfoOnly || View.TwoLines || previewTranslation || (View.Translation && liveLine == null && lyrics != null && lyrics.HasTranslation);
-                var box = new RectangleF(column.Left, Px(28), column.Width, two ? Px(30) : Height - Px(33));
+                int secondaryHeight = Math.Max(Px(24), lyricFont.Height + Px(2));
+                var box = new RectangleF(column.Left, Px(28), column.Width, column.Height - Px(28) - (two ? secondaryHeight : 0));
                 string text = lastLine ?? message;
-                if (!two)
+                if (!two && lyricLayout == null)
                     format.FormatFlags &= ~StringFormatFlags.NoWrap;
-                var second = new RectangleF(column.Left, Px(57), column.Width, Px(24));
+                var second = new RectangleF(column.Left, column.Bottom - secondaryHeight, column.Width, secondaryHeight);
                 var clip = g.Save();
-                g.SetClip(new RectangleF(column.Left, box.Top, column.Width, Height - box.Top), CombineMode.Intersect);
+                g.SetClip(new RectangleF(column.Left, box.Top, column.Width, column.Height - box.Top), CombineMode.Intersect);
                 PaintRows(g, format, box, second, text, two, clock.Elapsed.TotalMilliseconds);
                 g.Restore(clip);
             }
+            PaintProgress(g);
             if (noticeExitStart.HasValue) PaintNotice(g, exitCardAge);
         }
 
@@ -492,7 +597,7 @@ namespace StillLyrics
             {
                 var old = main;
                 old.Y -= (promote ? step : Px(8)) * p;
-                DrawRow(g, format, old, lineTransition.Outgoing.Text, lyricFont, 1 - p, lineTransition.OldHighlight);
+                DrawLyricPage(g, format, old, outgoingLayout, outgoingRow, lineTransition.Outgoing.Text, 1 - p, false, lineTransition.OldHighlight);
                 if (!promote)
                 {
                     var oldSub = second;
@@ -502,7 +607,7 @@ namespace StillLyrics
                 main.Y += (promote ? step : Px(8)) * (1 - p);
                 second.Y += (promote ? step : Px(8)) * (1 - p);
             }
-            DrawRow(g, format, main, text, lyricFont, promote ? secondaryAlpha + (1f - secondaryAlpha) * p : p, lit);
+            DrawCurrentPage(g, format, main, text, promote ? secondaryAlpha + (1f - secondaryAlpha) * p : p, false);
             if (two)
                 DrawRow(g, format, second, lastSecondary, previewTranslation || View.InfoOnly ? captionFont : lyricFont, secondaryAlpha * p, 0);
         }
@@ -542,6 +647,14 @@ namespace StillLyrics
                     Capture = true;
                     return;
                 }
+                if (OverScale(e.Location))
+                {
+                    if (!CanUsePlaybackControls || pendingSeek != null) return;
+                    scrubTrack = track;
+                    Capture = true;
+                    PreviewSeek(e.X);
+                    return;
+                }
                 dragging = true;
                 dragOffset = e.Location;
                 Capture = true;
@@ -551,12 +664,14 @@ namespace StillLyrics
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (!Capture) noticePressed = false;
+            if (!Capture) { noticePressed = false; CancelScrub(); }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (scrubTrack != null) { PreviewSeek(e.X); return; }
+            if (!notice.Active) Cursor = OverScale(e.Location) && CanUsePlaybackControls ? Cursors.Hand : Cursors.Default;
             if (dragging)
                 Location = new Point(Cursor.Position.X - dragOffset.X, Cursor.Position.Y - dragOffset.Y);
             else if (Visible && View.HoverHide)
@@ -566,6 +681,12 @@ namespace StillLyrics
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (scrubTrack != null && e.Button == MouseButtons.Left)
+            {
+                PreviewSeek(e.X);
+                CommitSeek();
+                return;
+            }
             if (noticePressed && e.Button == MouseButtons.Left)
             {
                 noticePressed = false;
@@ -585,14 +706,23 @@ namespace StillLyrics
             Save();
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) ReleaseEdge();
+            base.Dispose(disposing);
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             closed = true;
+            animationGeneration++;
+            if (glassSampler != null) { glassSampler.Dispose(); glassSampler = null; }
             ReleaseBackdrop();
             StopWeChat();
             if (coverLookup != null) coverLookup.Cancel();
             if (coverImage != null) { coverImage.Dispose(); coverImage = null; }
             transportTip.Dispose();
+            compactLogoTimer.Dispose();
             ClearGlass();
             if (glassOutline != null) { glassOutline.Dispose(); glassOutline = null; }
             timer.Stop();
@@ -603,7 +733,10 @@ namespace StillLyrics
             icon.Dispose();
             timer.Dispose();
             if (noticeFont != null) noticeFont.Dispose();
+            if (timeFont != null) timeFont.Dispose();
+            if (noticeSenderFont != null) noticeSenderFont.Dispose();
             lyricFont.Dispose();
+            smallLyricFont.Dispose();
             captionFont.Dispose();
             menu.Dispose();
             base.OnFormClosed(e);

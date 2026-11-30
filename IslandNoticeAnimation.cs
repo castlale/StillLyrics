@@ -11,7 +11,8 @@ namespace StillLyrics
         private const int NoticeExitMs = 220;
         private double? noticeExitStart;
         private double exitCardAge;
-        private Font noticeFont;
+        private Font noticeFont, noticeSenderFont;
+        private float NoticeBadgeCenter { get { return Px(View.Compact ? 40 : 48); } }
 
         private void BeginNoticeExit()
         {
@@ -31,7 +32,7 @@ namespace StillLyrics
 
         private float NoticeEntryEdge(double age)
         {
-            float origin = 53 * Height / 84f;
+            float origin = NoticeBadgeCenter;
             double remaining = 1 - Math.Min(1, age / 340.0);
             return (float)(Width - (Width - origin) * remaining * remaining * remaining);
         }
@@ -61,7 +62,7 @@ namespace StillLyrics
             Color green = contrast ? SystemColors.Highlight : Color.FromArgb(50, 240, 148);
             Color lime = contrast ? green : Color.FromArgb(185, 255, 123);
             float unit = Height / 84f;
-            float center = Height / 2f, origin = 53 * unit;
+            float center = Height / 2f, origin = NoticeBadgeCenter;
             var state = g.Save();
             float leadingEdge = NoticeEntryEdge(age);
             if (noticeExitStart.HasValue)
@@ -110,26 +111,55 @@ namespace StillLyrics
             }
             g.Restore(badge);
 
-            float arrowX = Width - 33 * unit;
+            float arrowX = Width - Px(View.Compact ? 32 : 34);
             using (var arrow = new Pen(ink, 2 * unit))
             {
                 g.DrawLine(arrow, arrowX - 9 * unit, center, arrowX + 6 * unit, center);
                 g.DrawLine(arrow, arrowX, center - 6 * unit, arrowX + 6 * unit, center);
                 g.DrawLine(arrow, arrowX, center + 6 * unit, arrowX + 6 * unit, center);
             }
-            float left = 96 * unit, width = Math.Max(1, Width - left - 55 * unit);
-            bool hasSender = notice.Heading != "微信";
+            float left = Px(View.Compact ? 60 : 90);
+            var textArea = new RectangleF(left, 0, Math.Max(1, arrowX - Px(16) - left), Height);
+            DrawNoticeText(g, textArea, ink);
+            g.Restore(state);
+        }
+
+        private void DrawNoticeText(Graphics g, RectangleF body, Color ink)
+        {
             using (var brush = new SolidBrush(ink))
             using (var format = new StringFormat(StringFormatFlags.NoWrap))
             {
                 format.Trimming = StringTrimming.EllipsisCharacter;
                 format.LineAlignment = StringAlignment.Center;
-                if (hasSender)
-                    g.DrawString(notice.Heading, captionFont, brush, new RectangleF(left, 5 * unit, width, 23 * unit), format);
-                float top = hasSender ? 23 * unit : 0;
-                g.DrawString(notice.Body, noticeFont, brush, new RectangleF(left, top, width, Height - top), format);
+                if (notice.Sender != null)
+                {
+                    var sender = body;
+                    if (View.Compact)
+                    {
+                        // Reserve most of the row for the message even for a long group name.
+                        float ideal = (float)Math.Ceiling(g.MeasureString(notice.Sender, noticeSenderFont).Width);
+                        sender.Width = Math.Min(ideal, body.Width * .32f);
+                        float gap = Px(12);
+                        float separator = sender.Right + gap / 2;
+                        float half = Px(5);
+                        using (var divider = new Pen(Color.FromArgb(110, ink), Math.Max(1, Px(1))))
+                            g.DrawLine(divider, separator, Height / 2f - half, separator, Height / 2f + half);
+                        body.X += sender.Width + gap;
+                        body.Width = Math.Max(1, body.Width - sender.Width - gap);
+                    }
+                    else
+                    {
+                        sender.Height = (float)Math.Ceiling(noticeSenderFont.GetHeight(g)) + Px(2);
+                        body.Height = (float)Math.Ceiling(noticeFont.GetHeight(g)) + Px(3);
+                        sender.Y = (Height - sender.Height - Px(3) - body.Height) / 2;
+                        body.Y = sender.Bottom + Px(3);
+                    }
+                    g.DrawString(notice.Sender, noticeSenderFont, brush, sender, format);
+                }
+                else if (View.Compact)
+                    format.Alignment = StringAlignment.Center;
+                g.DrawString(notice.Body, noticeFont, brush, body, format);
             }
-            g.Restore(state);
         }
     }
 }
