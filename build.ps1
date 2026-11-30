@@ -4,14 +4,15 @@ $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $outDir = $OutputDirectory
 if ($WeChatEdition -and !$PSBoundParameters.ContainsKey('OutputDirectory')) { $outDir = Join-Path $PSScriptRoot 'WeChatEdition' }
 [void](New-Item -ItemType Directory -Force -Path $outDir)
-$sources = (Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs').FullName
+$sourceDir = Join-Path $PSScriptRoot 'src'
+$sources = (Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Filter '*.cs' | Sort-Object Name, FullName).FullName
 $refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Net.Http.dll','WPF\UIAutomationClient.dll','WPF\UIAutomationTypes.dll','WPF\WindowsBase.dll') |
     ForEach-Object { '/reference:' + (Join-Path $fx $_) }
 $refs += @('System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runtime.InteropServices.WindowsRuntime.dll') |
     ForEach-Object { '/reference:' + (Join-Path $fx $_) }
 $refs += @('Windows.Foundation.winmd','Windows.Media.winmd','Windows.Storage.winmd','Windows.UI.winmd','Windows.ApplicationModel.winmd') |
     ForEach-Object { '/reference:' + (Join-Path "$env:WINDIR\System32\WinMetadata" $_) }
-& (Join-Path $fx 'csc.exe') /nologo /optimize+ /utf8output /codepage:65001 /target:winexe /platform:x64 ("/win32manifest:" + (Join-Path $PSScriptRoot 'app.manifest')) ("/out:" + (Join-Path $outDir 'StillLyrics.exe')) @refs @sources
+& (Join-Path $fx 'csc.exe') /nologo /optimize+ /utf8output /codepage:65001 /target:winexe /platform:x64 ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + (Join-Path $outDir 'StillLyrics.exe')) @refs @sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 if ($WeChatEdition) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'packaging/AppxManifest.xml') -Destination $outDir -Force

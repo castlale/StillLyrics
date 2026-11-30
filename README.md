@@ -61,6 +61,16 @@
 
 ## 参与开发
 
-欢迎提交 Issue 和 Pull Request。歌词匹配逻辑在 [Catalog.cs](Catalog.cs)，微信事件处理在 [IslandWeChat.cs](IslandWeChat.cs)，窗口可见性判断在 [WeChatWindow.cs](WeChatWindow.cs)。修改交互或绘制逻辑时，可在 [TimingCheck.cs](tests/TimingCheck.cs) 中补充对应场景，再运行上面的检查。
+程序从 [Program.cs](src/Program.cs) 启动，用户偏好由 [Preferences.cs](src/Preferences.cs) 保存。按要改的功能查找代码：
+
+| 要改的功能 | 源码位置 |
+| --- | --- |
+| 词岛布局、歌词换行、鼠标交互和动效 | [src/Island](src/Island) |
+| 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
+| Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
+| 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) |
+| 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
+
+修改功能时，可在 [tests/TimingCheck.cs](tests/TimingCheck.cs) 中补充对应场景，并通过根目录的 [build.ps1](build.ps1) 运行检查。微信通知版的安装脚本和打包清单在 [packaging](packaging)。
 
 项目代码采用 [MIT 许可证](LICENSE)。歌词及专辑封面归各自权利人所有。
