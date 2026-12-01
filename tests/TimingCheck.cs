@@ -13,6 +13,7 @@ namespace StillLyrics
     // Exercise the real playback and paint paths with a local fixture; no Spotify session is needed.
     internal sealed partial class Island
     {
+        internal void DisableLivePlaybackForGlassTest() { nextRead = long.MaxValue; }
         internal void CheckCompactGlass()
         {
             nextRead = long.MaxValue;
@@ -134,6 +135,19 @@ namespace StillLyrics
                         backing.Left = bounds.Left - Math.Abs(position - travel);
                     }, 1);
                     backing.Bounds = bounds;
+                    Hide();
+                    invert = !invert;
+                    backing.Refresh();
+                    Show();
+                    if (Opacity != 0) throw new InvalidOperationException("glass reveal exposed an unpainted window");
+                    var reveal = Stopwatch.StartNew();
+                    while (reveal.ElapsedMilliseconds < 1000 && Opacity == 0)
+                    { Application.DoEvents(); Thread.Sleep(1); }
+                    if (Opacity == 0 || backdrop == null || backdrop.Surface == null || (compact && ActiveLens == null))
+                        throw new InvalidOperationException("first visible frame must already have the glass material");
+                    Console.WriteLine("Glass reveal {0}: material present on first visible frame", compact ? "compact" : "wide");
+                    invert = !invert;
+                    backing.Refresh();
                 }
                 Close();
             }
@@ -604,6 +618,7 @@ namespace StillLyrics
 
         internal void CheckScrubbing()
         {
+            View.Glass = false; // Synthetic seek and hit-test timestamps run without a desktop capture loop.
             var song = new Playback { Title = "Phone fixture", Artist = "Test", Duration = 200, Position = 20 };
             int sessionCalls = 0, sliderCalls = 0, received = -1;
             bool acceptSession = false;
@@ -950,6 +965,7 @@ namespace StillLyrics
                 }
                 var settings = new Library();
                 settings.View.Compact = false;
+                settings.View.Glass = false; // This test steps the hover clock without pumping desktop capture callbacks.
                 settings.View.DockTop = false;
                 settings.View.HideFullscreen = false;
                 settings.View.X = 120;
@@ -990,6 +1006,7 @@ namespace StillLyrics
                     Check(island.Visible && island.Opacity > 0.99 && island.Bounds == bounds, "transport stays reachable with hover hiding enabled");
                     var look = island.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "词岛外观");
                     var glass = look.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "毛玻璃 · 透出后方窗口");
+                    glass.PerformClick(); // Resume the glass-enabled rendering checks after the synthetic hover sequence.
                     using (var frosted = new Bitmap(island.Width, island.Height))
                     using (var plain = new Bitmap(island.Width, island.Height))
                     {
@@ -1203,6 +1220,7 @@ namespace StillLyrics
                 ShowInTaskbar = false, TopMost = true, Bounds = new Rectangle(area.Left + 50, island.Top, 5, 5) })
             {
                 int mid = island.Width / 2;
+                island.DisableLivePlaybackForGlassTest();
                 var half = new Panel { Bounds = new Rectangle(mid, 0, mid, island.Height), BackColor = Color.White };
                 backing.Controls.Add(half);
                 backing.Show();

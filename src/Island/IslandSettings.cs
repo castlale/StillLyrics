@@ -189,12 +189,27 @@ namespace StillLyrics
 
         private void ApplyFadeOpacity()
         {
+            if (revealDeadline != 0 && (clock.ElapsedMilliseconds >= revealDeadline || notice.Active ||
+                !View.Glass || SystemInformation.HighContrast)) revealDeadline = 0;
             double value = fadeLevel * (notice.Active ? 1 : View.Alpha / 100.0);
+            if (revealDeadline != 0) value = 0;
             if (Math.Abs(Opacity - value) > 0.0001)
             {
                 Opacity = value;
                 SyncEdge();
             }
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (value && !Visible && library != null && View.Glass && !notice.Active &&
+                !SystemInformation.HighContrast && nextCapture <= clock.ElapsedMilliseconds)
+            {
+                revealDeadline = clock.ElapsedMilliseconds + 450;
+                ApplyFadeOpacity();
+            }
+            if (!value) revealDeadline = 0;
+            base.SetVisibleCore(value);
         }
 
         protected override void OnLocationChanged(EventArgs e)
@@ -209,6 +224,8 @@ namespace StillLyrics
         {
             base.OnVisibleChanged(e);
             SyncEdge();
+            if (!Visible && backdrop != null) ReleaseBackdrop();
+            if (Visible && revealDeadline != 0) UpdateBackdrop(clock.ElapsedMilliseconds);
         }
 
         private FontStyle LyricStyle { get { return (View.Bold ? FontStyle.Bold : FontStyle.Regular) |

@@ -21,6 +21,7 @@ namespace StillLyrics
         private double nextCapture;
         private long lastBackdropChange = -1000;
         private bool glassEditorOpen;
+        private long revealDeadline;
         private GlassFrameBuffer motionSource;
         private volatile GlassSampler glassSampler;
         partial void OnGlassSample(bool changed);
@@ -66,7 +67,7 @@ namespace StillLyrics
             var client = RectangleToScreen(ClientRectangle);
             int band = Math.Max(5, Px(11));
             var area = View.Compact ? Rectangle.Intersect(SystemInformation.VirtualScreen, Rectangle.Inflate(client, band, band)) : client;
-            if (menu.Visible || notice.Active || fadeDuration != 0 || (dialogOpen && !glassEditorOpen))
+            if (menu.Visible || notice.Active || fadeTarget == 0 || (dialogOpen && !glassEditorOpen))
             {
                 if (glassSampler != null) glassSampler.Request(null, false);
                 lastBackdropChange = -1000;
@@ -95,13 +96,15 @@ namespace StillLyrics
         private void ReceiveGlassFrame(GlassFrameBuffer source, GlassFrameBuffer frame)
         {
             if (source != motionSource || closed || !Visible || !View.Glass || backdrop == null || notice.Active ||
-                menu.Visible || fadeDuration != 0 || (dialogOpen && !glassEditorOpen) || sampledClient != Bounds) return;
+                menu.Visible || fadeTarget == 0 || (dialogOpen && !glassEditorOpen) || sampledClient != Bounds) return;
             bool changed;
             if (backdrop.Lens != null) backdrop.Lens.SetRefraction(View.GlassRefraction);
             if (frame == null || !frame.Apply(backdrop, out changed))
             {
                 ReleaseBackdrop();
                 nextCapture = clock.ElapsedMilliseconds + 5000;
+                revealDeadline = 0;
+                ApplyFadeOpacity();
                 Invalidate(true);
                 return;
             }
@@ -109,6 +112,20 @@ namespace StillLyrics
                 backdrop.Lens.Render(backdrop.Surface, BackColor, View.GlassTransmission);
             if (changed) lastBackdropChange = clock.ElapsedMilliseconds;
             OnGlassSample(changed);
+            if (revealDeadline != 0)
+            {
+                // Paint the material into the transparent window before exposing any of its pixels.
+                Refresh();
+                revealDeadline = 0;
+                if (animationsAllowed)
+                {
+                    fadeLevel = fadeStart = 0;
+                    fadeStarted = clock.Elapsed.TotalMilliseconds;
+                    fadeDuration = 180;
+                }
+                ApplyFadeOpacity();
+                UpdateAnimationClock();
+            }
             if (changed) Invalidate(true);
         }
 
