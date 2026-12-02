@@ -183,26 +183,33 @@ namespace StillLyrics
             public int code { get; set; }
         }
 
-        private static async Task<List<Edition>> Lr(Playback track, string title, CancellationToken token)
+        internal static async Task<List<Edition>> SearchSpellings(string title, string artist, CancellationToken token,
+            Func<string, string, Task<List<Edition>>> search)
         {
-            var queries = new[] { new { Title = title, Artist = track.LeadArtist },
-                new { Title = Simplify(title), Artist = Simplify(track.LeadArtist) } };
-            foreach (var query in queries.Distinct())
-            {
-                var rows = await Json<LrRecord[]>("https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(query.Title)
-                    + "&artist_name=" + Uri.EscapeDataString(query.Artist), token, false).ConfigureAwait(false);
-                var hits = Rank((rows ?? new LrRecord[0]).Select(r => new Edition { Source = "LRCLIB", Id = r.id,
-                    Title = r.trackName, Artist = r.artistName, Album = r.albumName, Duration = r.duration ?? 0,
-                    Lrc = r.syncedLyrics, Instrumental = r.instrumental }), track, title)
-                    .Where(e => e.Instrumental || e.Decode().Count > 0).ToList();
-                if (hits.Count != 0) return hits;
-            }
-            return new List<Edition>();
+            title = title ?? "";
+            artist = artist ?? "";
+            string simpleTitle = Simplify(title), simpleArtist = Simplify(artist);
+            token.ThrowIfCancellationRequested();
+            var hits = await search(simpleTitle, simpleArtist).ConfigureAwait(false);
+            if ((simpleTitle == title && simpleArtist == artist) || hits.Any(e => !e.Instrumental)) return hits;
+            token.ThrowIfCancellationRequested();
+            var original = await search(title, artist).ConfigureAwait(false);
+            return original.Count > 0 ? original : hits;
         }
 
-        private static async Task<List<Edition>> Netease(Playback track, string title, CancellationToken token, bool all)
+        private static async Task<List<Edition>> Lr(Playback track, string title, string artist, CancellationToken token)
         {
-            var data = await Json<SearchReply>("https://music.163.com/api/search/get/web?type=1&limit=12&s=" + Uri.EscapeDataString(title + " " + track.LeadArtist), token, true).ConfigureAwait(false);
+            var rows = await Json<LrRecord[]>("https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(title)
+                + "&artist_name=" + Uri.EscapeDataString(artist), token, false).ConfigureAwait(false);
+            return Rank((rows ?? new LrRecord[0]).Select(r => new Edition { Source = "LRCLIB", Id = r.id,
+                Title = r.trackName, Artist = r.artistName, Album = r.albumName, Duration = r.duration ?? 0,
+                Lrc = r.syncedLyrics, Instrumental = r.instrumental }), track, title)
+                .Where(e => e.Instrumental || e.Decode().Count > 0).ToList();
+        }
+
+        private static async Task<List<Edition>> Netease(Playback track, string title, string artist, CancellationToken token, bool all)
+        {
+            var data = await Json<SearchReply>("https://music.163.com/api/search/get/web?type=1&limit=12&s=" + Uri.EscapeDataString(title + " " + artist), token, true).ConfigureAwait(false);
             if (data == null || data.code != 200)
                 throw new HttpRequestException("网易云查询失败");
             var songs = data.result == null ? null : data.result.songs;
@@ -279,7 +286,8 @@ namespace StillLyrics
             var result = new CatalogResult();
             try
             {
-                result.Items.AddRange(await Lr(track, title, token).ConfigureAwait(false));
+                result.Items.AddRange(await SearchSpellings(title, track.LeadArtist, token,
+                    (name, artist) => Lr(track, name, artist, token)).ConfigureAwait(false));
             }
             catch (Exception)
             {
@@ -294,7 +302,8 @@ namespace StillLyrics
             {
                 try
                 {
-                    var local = await Netease(track, title, token, all).ConfigureAwait(false);
+                    var local = await SearchSpellings(title, track.LeadArtist, token,
+                        (name, artist) => Netease(track, name, artist, token, all)).ConfigureAwait(false);
                     result.Items.AddRange(local);
                     if (wantWords || all)
                     {

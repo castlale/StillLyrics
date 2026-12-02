@@ -895,6 +895,24 @@ namespace StillLyrics
                 }
             };
             var ranked = Catalog.Rank(editions, sample, sample.Title).ToList();
+            var queries = new List<string>();
+            Func<string, string, System.Threading.Tasks.Task<List<Edition>>> miss = (title, artist) =>
+            {
+                queries.Add(title + "/" + artist);
+                return System.Threading.Tasks.Task.FromResult(new List<Edition>());
+            };
+            Catalog.SearchSpellings("手寫的過去", "周杰倫", CancellationToken.None, miss).GetAwaiter().GetResult();
+            Check(queries.SequenceEqual(new[] { "手写的过去/周杰伦", "手寫的過去/周杰倫" }), "query simplified first then retry original spelling");
+            queries.Clear();
+            Catalog.SearchSpellings("手写的过去", "周杰伦", CancellationToken.None, miss).GetAwaiter().GetResult();
+            Check(queries.Count == 1, "identical spellings queried once");
+            queries.Clear();
+            Catalog.SearchSpellings("說好不哭", "周杰倫", CancellationToken.None, (title, artist) =>
+            {
+                queries.Add(title + "/" + artist);
+                return System.Threading.Tasks.Task.FromResult(new List<Edition> { new Edition { Lrc = "[00:01]test" } });
+            }).GetAwaiter().GetResult();
+            Check(queries.SequenceEqual(new[] { "说好不哭/周杰伦" }), "simplified hit skips the fallback lookup");
             Check(ranked.Count == 2 && ranked[0].Duration == 199, "both sources compared and live version excluded");
             var theme = new Playback { Title = "心湖 (《影之刃零》主题曲)", Artist = "張靚穎", LeadArtist = "張靚穎", Duration = 274 };
             var themeEdition = new Edition { Title = "心湖", Artist = "张靓颖", Aliases = new[] { "《影之刃零》主题曲" }, Duration = 279.05 };

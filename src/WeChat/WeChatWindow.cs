@@ -118,6 +118,16 @@ namespace StillLyrics
 
         internal static bool Activate(IntPtr flashed)
         {
+            // Let WeChat handle the unread conversation before restoring a generic window.
+            if (IsWeChat(GetForegroundWindow())) return true;
+            try
+            {
+                if (InvokeTrayIcon() && AwaitForeground()) return true;
+            }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (COMException) { }
             try
             {
                 if (IsWeChat(flashed) && IsWindowVisible(flashed) && Restore(flashed)) return true;
@@ -128,8 +138,6 @@ namespace StillLyrics
                             using (process)
                                 if (Restore(process.MainWindowHandle)) return true;
                 }
-                // The client's own tray action restores its hidden chat UI without starting another instance.
-                if (InvokeTrayIcon() && AwaitForeground()) return true;
                 return Restore(flashed);
             }
             catch (ElementNotAvailableException) { return Restore(flashed); }
