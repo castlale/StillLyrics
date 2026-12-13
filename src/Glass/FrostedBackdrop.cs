@@ -16,6 +16,8 @@ namespace StillLyrics
         private readonly byte[] pixels, previous;
         internal Bitmap Surface { get; private set; }
         internal readonly CompactGlass Lens;
+        internal bool FastSampling;
+        internal void CopyBlur(int[] output) { Buffer.BlockCopy(pixels, 0, output, 0, pixels.Length); }
 
         internal FrostedBackdrop(Size size, int cell, CompactGlass lens)
         {
@@ -40,7 +42,7 @@ namespace StillLyrics
                 using (var frame = new Bitmap(size.Width, size.Height, strideBytes, PixelFormat.Format32bppRgb, source))
                 using (var g = Graphics.FromImage(small))
                 {
-                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    g.InterpolationMode = FastSampling ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
                     g.PixelOffsetMode = PixelOffsetMode.Half;
                     g.DrawImage(frame, new Rectangle(Point.Empty, small.Size), 0, 0, size.Width, size.Height, GraphicsUnit.Pixel, edges);
                 }

@@ -27,18 +27,19 @@ namespace StillLyrics
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWindowEx(int styleEx,
             string cls, string title, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
         [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after,
+            int x, int y, int width, int height, uint flags);
 
         private static readonly Guid BgraFormat = new Guid("f5c7ad2d-6a8d-43dd-a7a8-a29935261ae9");
         private readonly FrameCallback callback;
         private bool initialized, receiving, received;
         private IntPtr magnifier;
-        private readonly Size size;
+        private Size size;
         private readonly Func<IntPtr, int, bool> consume;
         private IntPtr host;
 
         internal NativeGlassCapture(IntPtr owner, IntPtr edge, Size size, Func<IntPtr, int, bool> consume)
         {
-            this.size = size;
             this.consume = consume;
             callback = Receive;
             try
@@ -50,15 +51,28 @@ namespace StillLyrics
                 if (host == IntPtr.Zero) { Dispose(); return; }
                 magnifier = CreateWindowEx(0, "Magnifier", null, 0x40000000, 0, 0, size.Width, size.Height,
                     host, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-                var excluded = edge == IntPtr.Zero ? new[] { owner } : new[] { owner, edge };
-
-                bool filtered = magnifier != IntPtr.Zero && MagSetWindowFilterList(magnifier, 0, excluded.Length, excluded);
+                bool filtered = Configure(owner, edge, size);
                 bool registered = filtered && MagSetImageScalingCallback(magnifier, callback);
                 if (registered) return;
                 Dispose();
             }
             catch (DllNotFoundException) { Dispose(); }
             catch (EntryPointNotFoundException) { Dispose(); }
+        }
+
+        // Keep one native capture session per worker, including across hide/show
+        // and layout changes. Replace the exclusions whenever the edge HWND changes.
+        internal bool Configure(IntPtr owner, IntPtr edge, Size next)
+        {
+            if (magnifier == IntPtr.Zero) return false;
+            const uint noMoveOrActivation = 0x0016;
+            if (!size.IsEmpty && size != next &&
+                (!SetWindowPos(host, IntPtr.Zero, 0, 0, next.Width, next.Height, noMoveOrActivation) ||
+                 !SetWindowPos(magnifier, IntPtr.Zero, 0, 0, next.Width, next.Height, noMoveOrActivation))) return false;
+            var excluded = edge == IntPtr.Zero ? new[] { owner } : new[] { owner, edge };
+            if (!MagSetWindowFilterList(magnifier, 0, excluded.Length, excluded)) return false;
+            size = next;
+            return true;
         }
 
         internal bool Capture(Rectangle area)

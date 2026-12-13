@@ -38,6 +38,7 @@ namespace StillLyrics
         private static readonly Regex WordStamp = new Regex(@"<(\d{1,3}):([0-5]\d)(?:[\.:](\d{1,3}))?>", RegexOptions.Compiled);
         private static readonly Regex YrcLine = new Regex(@"^\[(\d+),\d+\]", RegexOptions.Compiled);
         private static readonly Regex YrcWord = new Regex(@"\((\d+),\d+,\d+\)([^(\r\n]*)", RegexOptions.Compiled);
+        private static readonly Regex VisibleText = new Regex(@"[^\s\p{Cf}\p{Cc}]");
         private readonly List<Line> lines = new List<Line>();
         public int Count
         {
@@ -108,6 +109,8 @@ namespace StillLyrics
 
             if (!string.IsNullOrWhiteSpace(yrc))
             {
+                bool hasTimedText = ordered.Values.Any(line => VisibleText.IsMatch(line.Text));
+                if (!hasTimedText) ordered.Clear();
                 foreach (string row in yrc.Split('\n'))
                 {
                     var start = YrcLine.Match(row);
@@ -137,11 +140,13 @@ namespace StillLyrics
                         prior.Text = line.Text;
                         prior.Words = line.Words;
                     }
-                    else if (string.IsNullOrWhiteSpace(raw))
+                    else if (!hasTimedText)
                         ordered[line.At] = line;
                 }
             }
 
+            // A blank line can mark a deliberate break. Reject only an entirely empty track.
+            if (!ordered.Values.Any(line => VisibleText.IsMatch(line.Text))) return result;
             result.lines.AddRange(ordered.Values);
             if (!string.IsNullOrWhiteSpace(translated))
                 foreach (var line in Parse(translated).lines)

@@ -9,13 +9,56 @@ namespace StillLyrics
 {
     internal sealed class Playback
     {
-        public string Title, Artist, LeadArtist;
+        public string Title, Artist, LeadArtist, Album;
         public int Position, Duration;
         public bool Playing;
+        internal DateTimeOffset TimelineUpdated;
         public string Key { get { return Title + "\n" + Artist; } }
         public bool SameRecording(Playback other)
         {
             return other != null && Key == other.Key && Math.Abs(Duration - other.Duration) <= 2;
+        }
+    }
+
+    // The projected position advances locally even if Windows keeps returning an old timeline.
+    internal sealed class SessionFallback
+    {
+        private Playback session, candidate, confirmed;
+        private long nextCheck;
+
+        internal void Reset()
+        {
+            session = candidate = confirmed = null;
+        }
+
+        internal Playback Resolve(Playback current, long now, Func<Playback> readBar)
+        {
+            if (!current.SameRecording(session) || current.Playing != session.Playing ||
+                current.TimelineUpdated != session.TimelineUpdated)
+            {
+                session = current;
+                candidate = confirmed = null;
+                nextCheck = now + 6000;
+                return current;
+            }
+            if (now < nextCheck) return confirmed ?? current;
+            var bar = readBar();
+            nextCheck = now + 3000;
+            if (bar == null) return confirmed ?? current;
+            if (bar.SameRecording(current) && Math.Abs(bar.Position - current.Position) <= 5)
+            {
+                candidate = confirmed = null;
+                return current;
+            }
+
+            // Minimized windows can retain the previous title. Only trust a different
+            // recording after its own progress has advanced across two observations.
+            if (bar.SameRecording(confirmed) || (bar.SameRecording(candidate) && bar.Playing &&
+                bar.Position > candidate.Position))
+                confirmed = bar;
+            candidate = bar;
+            nextCheck = now + (confirmed == null ? 1000 : 0);
+            return confirmed ?? current;
         }
     }
 
@@ -36,6 +79,10 @@ namespace StillLyrics
             if (last == null) return 0;
             double delta = last.Playing ? Math.Max(0, now - anchor) / 1000.0 : 0;
             return Math.Min(last.Duration, last.Position + delta);
+        }
+        public bool WaitingForTrack(long now)
+        {
+            return last != null && last.Playing && last.Position + (now - anchor) / 1000.0 >= last.Duration + 4;
         }
         public void Clear() { last = null; }
     }

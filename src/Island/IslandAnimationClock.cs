@@ -38,7 +38,7 @@ namespace StillLyrics
             {
                 AdvanceCompactControls();
                 if (PaletteAnimating) AdvancePalette(clock.Elapsed.TotalMilliseconds - paletteStarted);
-                if (fadeDuration > 0) RefreshVisibility(Cursor.Position, clock.Elapsed.TotalMilliseconds, false);
+                if (fadeDuration > 0) RefreshVisibility(hoverPointer(), clock.Elapsed.TotalMilliseconds, false);
             }
 
             animateUi = NeedsAnimationFrame();
@@ -73,7 +73,7 @@ namespace StillLyrics
                         clock.Wait(animationDisplay, displayConfiguration);
                         if (generation != animationGeneration) break;
                         var sampler = glassSampler;
-                        if (sampler != null) sampler.Pulse();
+                        if (sampler != null) sampler.Pulse(clock.RefreshHz);
                         if (animateUi && Interlocked.CompareExchange(ref pending, 1, 0) == 0)
                             ui.Post(draw, null);
                     }
@@ -98,7 +98,7 @@ namespace StillLyrics
                     nextSong.Visible = (!View.Compact || compactControlsOpen) && edge <= nextSong.Left;
                 }
             }
-            if (fadeDuration > 0) RefreshVisibility(Cursor.Position, clock.Elapsed.TotalMilliseconds, false);
+            if (fadeDuration > 0) RefreshVisibility(hoverPointer(), clock.Elapsed.TotalMilliseconds, false);
             if (View.Compact && !notice.Active) AdvanceCompactControls();
 
             if (PaletteAnimating) AdvancePalette(clock.Elapsed.TotalMilliseconds - paletteStarted);

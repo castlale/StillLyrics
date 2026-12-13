@@ -10,20 +10,30 @@ namespace StillLyrics
     {
         private GraphicsPath glassOutline;
         private Bitmap glass;
-        private FrostedBackdrop backdrop;
+        private GlassFrameBuffer backdrop;
         private Rectangle sampledArea;
         private Rectangle sampledClient;
-        private CompactGlass ActiveLens
+        private GlassFrameBuffer ActiveLens
         {
-            get { return View.Compact && View.Glass && !SystemInformation.HighContrast && backdrop != null && backdrop.Lens != null &&
-                backdrop.Lens.Revision > 0 && sampledClient == Bounds ? backdrop.Lens : null; }
+            get { return View.Compact && View.Glass && !SystemInformation.HighContrast && backdrop != null && backdrop.Compact &&
+                sampledClient == Bounds ? backdrop : null; }
         }
         private double nextCapture;
         private long lastBackdropChange = -1000;
         private bool glassEditorOpen;
         private long revealDeadline;
-        private GlassFrameBuffer motionSource;
+        private GlassScene motionSource;
         private volatile GlassSampler glassSampler;
+        private long paintWindowStarted;
+        private int glassPaintCount, glassFps;
+        private bool freshBackdrop;
+        private string GlassStatus()
+        {
+            if (backdrop == null || motionSource == null) return "未采样";
+            string mode = motionSource.UsingWindow ? "窗口" : "合成";
+            int fps = clock.ElapsedMilliseconds - paintWindowStarted > 1500 ? 0 : glassFps;
+            return mode + " · " + fps + " 新帧/秒 · " + glassMilliseconds.ToString("F2") + " ms/次";
+        }
         partial void OnGlassSample(bool changed);
         private bool FollowGlassMotion
         {
@@ -42,7 +52,11 @@ namespace StillLyrics
                 old.Dispose();
             }
             sampledArea = Rectangle.Empty;
+            glassPaintCount = glassFps = 0;
+            freshBackdrop = false;
+            paintWindowStarted = clock.ElapsedMilliseconds;
             sampledClient = Rectangle.Empty;
+            nextCapture = 0;
             motionSource = null;
             if (glassSampler != null) glassSampler.Request(null, false);
             lastBackdropChange = -1000;
@@ -61,7 +75,7 @@ namespace StillLyrics
         {
             if (closed || !Visible || !View.Glass || SystemInformation.HighContrast || !IsHandleCreated)
             {
-                if (backdrop != null) { ReleaseBackdrop(); Invalidate(true); }
+                if (motionSource != null || backdrop != null) { ReleaseBackdrop(); Invalidate(true); }
                 return;
             }
             var client = RectangleToScreen(ClientRectangle);
@@ -75,58 +89,59 @@ namespace StillLyrics
             }
             if (area.Width < 2 || area.Height < 2) return; // Bilinear samples need two source pixels on each axis.
             if (now < nextCapture && ((sampledArea == area && sampledClient == client) || sampledArea.IsEmpty)) return;
-            nextCapture = 0; // Successful captures are paced by the display or the idle probe timer.
-            if (backdrop == null || sampledArea.Size != area.Size || (View.Compact &&
-                (client.X - area.X != sampledClient.X - sampledArea.X || client.Y - area.Y != sampledClient.Y - sampledArea.Y)))
-            {
-                ReleaseBackdrop();
-                var lens = View.Compact ? new CompactGlass(glassOutline,
-                    new Rectangle(client.X - area.X, client.Y - area.Y, client.Width, client.Height), area.Size, band, TextColumnAt(0)) : null;
-                backdrop = new FrostedBackdrop(area.Size, Math.Max(3, Px(View.Compact ? 5 : 10)), lens);
-            }
+            nextCapture = FollowGlassMotion || PaletteAnimating || glassEditorOpen ? 0 : clock.ElapsedMilliseconds + 140;
             IntPtr edgeWindow = edge == null ? IntPtr.Zero : edge.Handle;
             if (motionSource == null || motionSource.Area != area || sampledClient != client || motionSource.Edge != edgeWindow)
-                motionSource = new GlassFrameBuffer(area, Handle, edgeWindow);
+            {
+                motionSource = new GlassScene(area, Handle, edgeWindow, client, Math.Max(3, Px(View.Compact ? 5 : 10)),
+                    band, View.Compact ? glassOutline : null, TextColumnAt(0));
+            }
+            motionSource.Cover = BackColor.ToArgb();
+            motionSource.Refraction = View.GlassRefraction;
+            motionSource.Transmission = View.GlassTransmission;
             sampledArea = area;
             sampledClient = client;
             if (glassSampler == null) glassSampler = new GlassSampler(ReceiveGlassFrame);
             glassSampler.Request(motionSource, FollowGlassMotion);
         }
 
-        private void ReceiveGlassFrame(GlassFrameBuffer source, GlassFrameBuffer frame)
+        private GlassFrameBuffer ReceiveGlassFrame(GlassScene source, GlassFrameBuffer frame, bool ok, double elapsed, bool qualityChanged)
         {
-            if (source != motionSource || closed || !Visible || !View.Glass || backdrop == null || notice.Active ||
-                menu.Visible || fadeTarget == 0 || (dialogOpen && !glassEditorOpen) || sampledClient != Bounds) return;
-            bool changed;
-            if (backdrop.Lens != null) backdrop.Lens.SetRefraction(View.GlassRefraction);
-            if (frame == null || !frame.Apply(backdrop, out changed))
+            if (source != motionSource || closed || !Visible || !View.Glass || sampledClient != Bounds) return frame;
+            if (!ok)
             {
                 ReleaseBackdrop();
                 nextCapture = clock.ElapsedMilliseconds + 5000;
                 revealDeadline = 0;
                 ApplyFadeOpacity();
                 Invalidate(true);
-                return;
+                return frame;
             }
-            if (backdrop.Lens != null)
-                backdrop.Lens.Render(backdrop.Surface, BackColor, View.GlassTransmission);
-            if (changed) lastBackdropChange = clock.ElapsedMilliseconds;
-            OnGlassSample(changed);
+            glassMilliseconds = elapsed;
+            OnGlassSample(frame != null);
+            if (frame == null) return null;
+            var retired = backdrop;
+            backdrop = frame;
+            freshBackdrop = true;
+            if (!qualityChanged) lastBackdropChange = clock.ElapsedMilliseconds;
             if (revealDeadline != 0)
             {
                 // Paint the material into the transparent window before exposing any of its pixels.
                 Refresh();
+                long remaining = revealDeadline - clock.ElapsedMilliseconds;
                 revealDeadline = 0;
                 if (animationsAllowed)
                 {
                     fadeLevel = fadeStart = 0;
                     fadeStarted = clock.Elapsed.TotalMilliseconds;
-                    fadeDuration = 180;
+                    // A slow first capture already consumed part of the reveal budget.
+                    fadeDuration = (int)Math.Max(60, Math.Min(180, remaining - 50));
                 }
                 ApplyFadeOpacity();
                 UpdateAnimationClock();
             }
-            if (changed) Invalidate(true);
+            Invalidate(true);
+            return retired;
         }
 
         // Keep automatic black/white ink readable at normal opacity, including over a black or white window.
@@ -205,6 +220,7 @@ namespace StillLyrics
                     (int)Math.Round(paletteFrom.G + (paletteTo.G - paletteFrom.G) * t),
                     (int)Math.Round(paletteFrom.B + (paletteTo.B - paletteFrom.B) * t));
             }
+            if (motionSource != null) motionSource.Cover = BackColor.ToArgb();
             Invalidate(true);
         }
 
@@ -241,17 +257,28 @@ namespace StillLyrics
             if (notice.Active && !noticeExitStart.HasValue && NoticeAnimationAge() >= 340) return;
             base.OnPaintBackground(e);
             if (library == null || !View.Glass || glassOutline == null || SystemInformation.HighContrast) return;
+            if (freshBackdrop && e.ClipRectangle.Contains(Width / 2, Height / 2))
+            {
+                freshBackdrop = false;
+                long now = clock.ElapsedMilliseconds;
+                glassPaintCount++;
+                if (now - paintWindowStarted >= 1000)
+                {
+                    glassFps = (int)Math.Round(glassPaintCount * 1000.0 / (now - paintWindowStarted));
+                    glassPaintCount = 0;
+                    paintWindowStarted = now;
+                }
+            }
             if (View.Compact)
             {
                 var lens = ActiveLens;
                 if (lens != null)
                 {
-                    lens.Render(backdrop.Surface, BackColor, View.GlassTransmission);
-                    e.Graphics.DrawImageUnscaled(lens.Material, 0, 0);
+                    e.Graphics.DrawImageUnscaled(lens.Surface, 0, 0);
                 }
                 return;
             }
-            if (backdrop != null && backdrop.Surface != null && sampledArea == RectangleToScreen(ClientRectangle))
+            if (backdrop != null && !backdrop.Compact && sampledArea == RectangleToScreen(ClientRectangle))
             {
                 var surface = backdrop.Surface;
                 var state = e.Graphics.Save();

@@ -30,8 +30,8 @@ namespace StillLyrics
         internal Color Ink { get; private set; }
         internal Color WorstTextBackground { get; private set; }
         internal int Revision { get; private set; }
-        internal Bitmap Material { get { return material; } }
-        internal int ColorAt(int index) { return pixels[index]; }
+        internal Size OutputSize { get { return source.Size; } }
+        internal void CopyMaterial(int[] output) { Array.Copy(pixels, output, pixels.Length); }
 
         internal CompactGlass(GraphicsPath outline, Rectangle source, Size captureSize, int band, Rectangle textArea)
         {
@@ -193,7 +193,6 @@ namespace StillLyrics
                 WorstTextBackground = Ink == Color.Black ? darkest : brightest;
                 for (int i = 0; i < pixels.Length; i++)
                     pixels[i] = Blend(pixels[i], tint, weight) | unchecked((int)0xff000000);
-                Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
             }
             finally { material.UnlockBits(data); }
             Revision++;

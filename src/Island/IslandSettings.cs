@@ -14,6 +14,17 @@ namespace StillLyrics
         private readonly List<Action> refreshChecks = new List<Action>();
         private ToolStripMenuItem songMenu, offsetMenu;
         [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(Point point, uint flags);
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+
+        internal static float DisplayScale(Screen screen)
+        {
+            uint x, y;
+            var monitor = MonitorFromPoint(screen.Bounds.Location, 2);
+            return GetDpiForMonitor(monitor, 0, out x, out y) == 0 && x > 0 ? x / 96f : 1f;
+        }
+        [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
         private static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
@@ -30,6 +41,12 @@ namespace StillLyrics
             if (m.Msg == 0x001A) animationsAllowed = ClientAnimationsEnabled();
             if (m.Msg == 0x007E) displayConfiguration++;
             base.WndProc(ref m);
+            if (m.Msg == 0x02E0 && lyricFont != null && !closed && !dragging)
+                BeginInvoke((Action)(() =>
+                {
+                    if (!closed && !dragging && DisplayScale(Screen.FromControl(this)) != dpiScale)
+                        ApplyAppearance(false);
+                }));
             if ((m.Msg == 0x001A || m.Msg == 0x007E) && lyricFont != null && !closed && !dragging)
                 ApplyAppearance(false);
         }
@@ -119,6 +136,7 @@ namespace StillLyrics
         private static extern short GetAsyncKeyState(int key);
         // Poll even while hidden so a stationary pointer can regain the controls.
         private Func<bool> shiftHeld = () => GetAsyncKeyState((int)Keys.ShiftKey) < 0;
+        private Func<Point> hoverPointer = () => Cursor.Position;
         private bool CanUsePlaybackControls { get { return !View.HoverHide || shiftHeld(); } }
 
         protected override CreateParams CreateParams
@@ -187,6 +205,8 @@ namespace StillLyrics
             if (t >= 1) { fadeLevel = fadeTarget; fadeDuration = 0; }
         }
 
+        partial void OnFadeSample();
+
         private void ApplyFadeOpacity()
         {
             if (revealDeadline != 0 && (clock.ElapsedMilliseconds >= revealDeadline || notice.Active ||
@@ -196,6 +216,7 @@ namespace StillLyrics
             if (Math.Abs(Opacity - value) > 0.0001)
             {
                 Opacity = value;
+                OnFadeSample();
                 SyncEdge();
             }
         }
@@ -224,7 +245,7 @@ namespace StillLyrics
         {
             base.OnVisibleChanged(e);
             SyncEdge();
-            if (!Visible && backdrop != null) ReleaseBackdrop();
+            if (!Visible && motionSource != null) ReleaseBackdrop();
             if (Visible && revealDeadline != 0) UpdateBackdrop(clock.ElapsedMilliseconds);
         }
 
@@ -233,14 +254,21 @@ namespace StillLyrics
 
         private void ApplyAppearance(bool restore)
         {
-            if (View.Compact) { ReleaseBackdrop(); nextCapture = 0; }
+            var center = View.X.HasValue && View.Y.HasValue ? new Point(View.X.Value + Px(224), View.Y.Value + Px(42)) : Screen.PrimaryScreen.WorkingArea.Location;
+            var screen = string.IsNullOrEmpty(View.DisplayDevice)
+                ? (restore ? Screen.FromPoint(center) : Screen.FromControl(this))
+                : Screen.AllScreens.FirstOrDefault(s => s.DeviceName == View.DisplayDevice) ?? Screen.PrimaryScreen;
+            dpiScale = DisplayScale(screen);
+            ReleaseBackdrop();
+            nextCapture = 0;
             if (lyricFont != null)
                 lyricFont.Dispose();
             if (captionFont != null)
                 captionFont.Dispose();
-            lyricFont = new Font(View.Family, View.FontSize * View.Zoom / 100f, LyricStyle);
+            float pixelsPerPoint = dpiScale * View.Zoom / 100f * 96f / 72f;
+            lyricFont = new Font(View.Family, View.FontSize * pixelsPerPoint, LyricStyle, GraphicsUnit.Pixel);
             if (smallLyricFont != null) smallLyricFont.Dispose();
-            smallLyricFont = new Font(lyricFont.FontFamily, lyricFont.SizeInPoints * .94f, LyricStyle);
+            smallLyricFont = new Font(lyricFont.FontFamily, lyricFont.Size * .94f, LyricStyle, GraphicsUnit.Pixel);
             lyricLayout = outgoingLayout = null;
             fadingRow = -1;
             if (timeFont != null) timeFont.Dispose();
@@ -249,13 +277,11 @@ namespace StillLyrics
             if (noticeSenderFont != null) noticeSenderFont.Dispose();
             noticeFont = new Font("Microsoft YaHei UI", Px(View.Compact ? 15 : 22), View.Compact ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Pixel);
             noticeSenderFont = new Font("Microsoft YaHei UI", Px(View.Compact ? 15 : 14), FontStyle.Bold, GraphicsUnit.Pixel);
-            captionFont = new Font(View.Family, 8f * View.Zoom / 100f);
+            captionFont = new Font(View.Family, 8f * pixelsPerPoint, FontStyle.Regular, GraphicsUnit.Pixel);
             int leftExtra = View.ShowTransport ? 116 : 0, rightExtra = View.ShowCover ? 52 : 0;
             if (View.CenterText) leftExtra = rightExtra = Math.Max(leftExtra, rightExtra);
             SetPalette(false);
             ApplyFadeOpacity();
-            var center = View.X.HasValue && View.Y.HasValue ? new Point(View.X.Value + Px(224), View.Y.Value + Px(42)) : Screen.PrimaryScreen.WorkingArea.Location;
-            var screen = restore ? Screen.FromPoint(center) : Screen.FromControl(this);
             var area = screen.WorkingArea;
             int wideHeight = Math.Max(Px(82), Px(28) + 2 * lyricFont.Height + Math.Max(Px(24), lyricFont.Height) + Px(4));
             int height = (View.Compact ? Math.Max(Px(32), lyricFont.Height + Px(3)) : wideHeight) + Px(TimelineHeight);
@@ -339,12 +365,44 @@ namespace StillLyrics
             };
         }
 
+        private void RefreshDisplayMenu(ToolStripMenuItem monitors)
+        {
+            while (monitors.DropDownItems.Count > 0) monitors.DropDownItems[0].Dispose();
+            var current = Screen.FromControl(this);
+            foreach (var screen in Screen.AllScreens.OrderBy(s => s.DeviceName))
+            {
+                string device = screen.DeviceName;
+                string label = device.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase)
+                    ? "显示器 " + device.Substring(@"\\.\DISPLAY".Length) : device;
+                var item = new ToolStripMenuItem(label + (screen.Primary ? "（主屏）" : ""));
+                item.Checked = device == current.DeviceName;
+                item.Click += (s, e) =>
+                {
+                    var target = Screen.AllScreens.FirstOrDefault(display => display.DeviceName == device);
+                    if (target == null) return;
+                    var from = Screen.FromControl(this).WorkingArea;
+                    float ratio = DisplayScale(target) / dpiScale;
+                    View.X = target.WorkingArea.Left + (int)Math.Round((Left - from.Left) * ratio);
+                    View.Y = target.WorkingArea.Top + (int)Math.Round((Top - from.Top) * ratio);
+                    View.DisplayDevice = device;
+                    moving = false;
+                    ApplyAppearance(true);
+                    View.X = Left;
+                    View.Y = Top;
+                    Save();
+                };
+                monitors.DropDownItems.Add(item);
+            }
+        }
+
         private void BuildMenu()
         {
             transportMenu = new ToolStripMenuItem("播放 Spotify", null, (s, e) => ChangePlayback());
             menu.Items.Add(transportMenu);
             RefreshTransport();
             BuildWeChatMenu();
+            var monitors = Group(menu.Items, "切换显示器");
+            refreshChecks.Add(() => RefreshDisplayMenu(monitors));
             var behavior = Group(menu.Items, "词岛行为").DropDownItems;
             Option(behavior, "鼠标移入时隐藏（岛内任意位置按住 Shift 显示控件）", () => View.HoverHide, () => View.HoverHide = !View.HoverHide);
             Option(behavior, "灵动大陆 · 顶部居中贴边", () => View.DockTop, () =>
@@ -365,6 +423,7 @@ namespace StillLyrics
             behavior.Add("恢复到主屏顶部", null, (s, e) =>
             {
                 moving = false;
+                View.DisplayDevice = null;
                 View.X = null;
                 View.Y = null;
                 View.DockTop = true;
@@ -523,6 +582,13 @@ namespace StillLyrics
             offsetMenu.DropDownItems.Add("歌词提前 0.25 秒", null, (s, e) => Offset(250));
             offsetMenu.DropDownItems.Add("歌词延后 0.25 秒", null, (s, e) => Offset(-250));
             offsetMenu.DropDownItems.Add("恢复原时间", null, (s, e) => Offset(0));
+            menu.Items.Add("歌词诊断…", null, (s, e) =>
+            {
+                if (diagnostics == null || diagnostics.IsDisposed)
+                    diagnostics = new DiagnosticsWindow(DiagnosticsSnapshot);
+                if (!diagnostics.Visible) diagnostics.Show();
+                diagnostics.Activate();
+            });
             menu.Items.Add("退出定格词岛", null, (s, e) => Close());
             menu.Opening += (s, e) =>
             {
@@ -576,7 +642,7 @@ namespace StillLyrics
         {
             if (recording == null)
                 return;
-            choice = library.Choice(recording, true);
+            if (choice == null) choice = library.Choice(recording, true);
             choice.OffsetMs = delta == 0 ? 0 : Math.Max(-30000, Math.Min(30000, choice.OffsetMs + delta));
             Save();
             UpdateText();
@@ -590,7 +656,7 @@ namespace StillLyrics
                 return;
             }
 
-            CancelLookup();
+            coordinator.Cancel();
             choice = library.Choice(recording, true);
             choice.Pinned = version;
             ClearLive();

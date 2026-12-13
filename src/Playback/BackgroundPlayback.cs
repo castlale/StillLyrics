@@ -7,7 +7,6 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Windows.Foundation;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -20,6 +19,10 @@ namespace StillLyrics
         private long retryAfter;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private Playback lastDesktop;
+        internal string Source { get; private set; }
+        internal bool Expanded { get; private set; }
+        private Task<Playback> pendingBarRead;
+        private readonly SessionFallback fallback = new SessionFallback();
 
         [DllImport("user32.dll")]
         private static extern bool IsIconic(IntPtr hwnd);
@@ -42,39 +45,52 @@ namespace StillLyrics
             return expanded;
         }
 
+        // A blocked UI Automation call must not stall subsequent media-session reads.
+        // Read() is serialized by the island. Keep at most one outstanding UI query.
+        private Playback ReadBar()
+        {
+            if (pendingBarRead != null && !pendingBarRead.IsCompleted) return null;
+            pendingBarRead = Task.Run(() =>
+            {
+                try { return desktop.Read(); }
+                catch (InvalidOperationException) { return null; }
+            });
+            return pendingBarRead.Wait(550) ? pendingBarRead.Result : null;
+        }
+
         internal async Task<Playback> Read()
         {
             bool expanded = HasExpandedPlayer();
+            Expanded = expanded;
+            Source = "等待播放数据";
             if (expanded)
             {
-                lastDesktop = desktop.Read();
-                if (lastDesktop != null) return lastDesktop;
+                lastDesktop = ReadBar();
+                if (lastDesktop != null)
+                {
+                    fallback.Reset();
+                    Source = "Spotify 播放栏";
+                    return lastDesktop;
+                }
             }
             var system = await ReadSession().ConfigureAwait(false);
             if (system != null)
             {
                 if (lastDesktop != null && lastDesktop.Title == system.Title &&
                     Math.Abs(lastDesktop.Duration - system.Duration) <= 2 &&
-                    (lastDesktop.LeadArtist == system.LeadArtist || lastDesktop.Artist == system.Artist))
+                    (lastDesktop.LeadArtist == system.Artist || lastDesktop.Artist == system.Artist))
                 {
                     system.Artist = lastDesktop.Artist;
                     system.LeadArtist = lastDesktop.LeadArtist;
                 }
-                return system;
+                var resolved = fallback.Resolve(system, clock.ElapsedMilliseconds, ReadBar);
+                Source = resolved == system ? "Windows 媒体会话" : "播放栏交叉校正";
+                return resolved;
             }
-            return expanded ? null : desktop.Read();
-        }
-
-        internal static async Task<T> Complete<T>(IAsyncOperation<T> operation, CancellationToken token)
-        {
-            var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            operation.Completed = (op, status) =>
-            {
-                try { result.TrySetResult(op.GetResults()); }
-                catch (Exception ex) { result.TrySetException(ex); }
-            };
-            using (token.Register(() => { if (result.TrySetCanceled()) operation.Cancel(); }))
-                return await result.Task.ConfigureAwait(false);
+            fallback.Reset();
+            var bar = expanded ? null : ReadBar();
+            if (bar != null) Source = "Spotify 后台播放栏";
+            return bar;
         }
 
         private static GlobalSystemMediaTransportControlsSession SpotifySession(GlobalSystemMediaTransportControlsSessionManager sessions)
@@ -89,9 +105,9 @@ namespace StillLyrics
             {
                 using (var timeout = new CancellationTokenSource(2500))
                 {
-                    var sessions = await Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token).ConfigureAwait(false);
+                    var sessions = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token).ConfigureAwait(false);
                     var session = SpotifySession(sessions);
-                    if (session != null && await Complete(play ? session.TryPlayAsync() : session.TryPauseAsync(), timeout.Token).ConfigureAwait(false))
+                    if (session != null && await WindowsOperation.Complete(play ? session.TryPlayAsync() : session.TryPauseAsync(), timeout.Token).ConfigureAwait(false))
                         return true;
                 }
             }
@@ -103,10 +119,10 @@ namespace StillLyrics
         {
             using (var timeout = new CancellationTokenSource(2500))
             {
-                var sessions = await Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token).ConfigureAwait(false);
+                var sessions = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), timeout.Token).ConfigureAwait(false);
                 var session = SpotifySession(sessions);
                 if (session == null) return false;
-                return await Complete(forward ? session.TrySkipNextAsync() : session.TrySkipPreviousAsync(), timeout.Token).ConfigureAwait(false);
+                return await WindowsOperation.Complete(forward ? session.TrySkipNextAsync() : session.TrySkipPreviousAsync(), timeout.Token).ConfigureAwait(false);
             }
         }
 
@@ -117,14 +133,14 @@ namespace StillLyrics
                 using (var deadline = new CancellationTokenSource(2500))
                 {
                     var ct = deadline.Token;
-                    var manager = await Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), ct).ConfigureAwait(false);
+                    var manager = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), ct).ConfigureAwait(false);
                     var session = SpotifySession(manager);
                     if (session != null && session.GetPlaybackInfo().Controls.IsPlaybackPositionEnabled)
                     {
-                        var media = await Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
+                        var media = await WindowsOperation.Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
                         var timeline = session.GetTimelineProperties();
                         if (MatchesMedia(track, media.Title, media.Artist, timeline.EndTime.TotalSeconds) &&
-                            await Complete(session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(seconds).Ticks), ct).ConfigureAwait(false))
+                            await WindowsOperation.Complete(session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(seconds).Ticks), ct).ConfigureAwait(false))
                             return true;
                     }
                 }
@@ -148,21 +164,21 @@ namespace StillLyrics
             {
                 deadline.CancelAfter(3000);
                 var ct = deadline.Token;
-                var sessions = await Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), ct).ConfigureAwait(false);
+                var sessions = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), ct).ConfigureAwait(false);
                 var session = SpotifySession(sessions);
                 if (session == null) return null;
-                var media = await Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
+                var media = await WindowsOperation.Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
                 var timeline = session.GetTimelineProperties();
                 if (media.Thumbnail == null || !MatchesMedia(track, media.Title, media.Artist,
                     timeline == null ? 0 : timeline.EndTime.TotalSeconds)) return null;
-                using (var stream = await Complete(media.Thumbnail.OpenReadAsync(), ct).ConfigureAwait(false))
+                using (var stream = await WindowsOperation.Complete(media.Thumbnail.OpenReadAsync(), ct).ConfigureAwait(false))
                 {
                     if (stream.Size == 0 || stream.Size > 8 * 1024 * 1024) return null;
                     using (var input = stream.GetInputStreamAt(0))
                     using (var data = new DataReader(input))
                     {
                         uint size = (uint)stream.Size;
-                        uint loaded = await Complete<uint>(data.LoadAsync(size), ct).ConfigureAwait(false);
+                        uint loaded = await WindowsOperation.Complete<uint>(data.LoadAsync(size), ct).ConfigureAwait(false);
                         if (loaded != size) return null;
                         var bytes = new byte[size];
                         data.ReadBytes(bytes);
@@ -195,11 +211,11 @@ namespace StillLyrics
             {
                 using (var deadline = new CancellationTokenSource(1800))
                 {
-                    if (manager == null) manager = await Complete(GlobalSystemMediaTransportControlsSessionManager
+                    if (manager == null) manager = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager
                         .RequestAsync(), deadline.Token).ConfigureAwait(false);
                     var session = SpotifySession(manager);
                     if (session == null) return null;
-                    var media = await Complete(session.TryGetMediaPropertiesAsync(), deadline.Token).ConfigureAwait(false);
+                    var media = await WindowsOperation.Complete(session.TryGetMediaPropertiesAsync(), deadline.Token).ConfigureAwait(false);
                     var timeline = session.GetTimelineProperties();
                     var status = session.GetPlaybackInfo().PlaybackStatus;
                     if (string.IsNullOrWhiteSpace(media.Title) || string.IsNullOrWhiteSpace(media.Artist) ||
@@ -211,10 +227,12 @@ namespace StillLyrics
                     if (playing)
                     {
                         double age = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
-                        if (age >= 0 && age <= timeline.EndTime.TotalSeconds - position + 2) position += age;
+                        if (timeline.LastUpdatedTime > DateTimeOffset.FromUnixTimeSeconds(0) && age >= 0)
+                            position = Math.Min(timeline.EndTime.TotalSeconds, position + age);
                     }
                     var artists = Regex.Split(media.Artist.Trim(), @"\s*[;、，]\s*|,\s+");
-                    return new Playback { Title = media.Title.Trim(), Artist = string.Join("、",artists),
+                    return new Playback { Title = media.Title.Trim(), Artist = string.Join("、",artists), Album = media.AlbumTitle,
+                        TimelineUpdated = timeline.LastUpdatedTime,
                         LeadArtist = artists[0], Duration = (int)Math.Round(timeline.EndTime.TotalSeconds),
                         Position = (int)Math.Min(timeline.EndTime.TotalSeconds,Math.Max(0,position)), Playing = playing };
                 }

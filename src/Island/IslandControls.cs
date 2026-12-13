@@ -101,7 +101,7 @@ namespace StillLyrics
                             new Point(x + Px(8), y), new Point(x - Px(4), y + Px(8)) });
                 }
             };
-            button.MouseEnter += (s, e) => { if (Visible && (View.Compact || View.HoverHide)) RefreshVisibility(Cursor.Position); };
+            button.MouseEnter += (s, e) => { if (Visible && (View.Compact || View.HoverHide)) RefreshVisibility(hoverPointer()); };
             button.Click += (s, e) => { if (CanUsePlaybackControls) ChangePlayback(direction); };
             Controls.Add(button);
         }

@@ -50,11 +50,11 @@ namespace StillLyrics
             internal readonly Size SurfaceSize;
             private readonly List<int> indices = new List<int>();
             private readonly List<byte> alphas = new List<byte>();
-            private IntPtr dc, bitmap, original, pixels;
+            private readonly GlassDib dib = new GlassDib();
             private Bitmap noticeSurface;
             private int lastAge = int.MinValue, lastExit, lastHighlight, lastBackground;
             private byte lastOpacity;
-            private CompactGlass lastLens;
+            private GlassFrameBuffer lastLens;
             private int lastRevision;
             private Point lastOrigin;
             private bool shown, uploaded;
@@ -122,7 +122,12 @@ namespace StillLyrics
             internal void Update(Island owner)
             {
                 if (indices.Count == 0) return;
-                if (dc == IntPtr.Zero && !AllocateSurface()) return;
+                if (dib.dc == IntPtr.Zero)
+                {
+                    if (!dib.Allocate(SurfaceSize)) return;
+                    var clear = new int[SurfaceSize.Width * SurfaceSize.Height];
+                    Marshal.Copy(clear, 0, dib.pixels, clear.Length);
+                }
                 if (Handle == IntPtr.Zero)
                 {
                     try
@@ -155,7 +160,7 @@ namespace StillLyrics
                     var size = SurfaceSize;
                     var zero = Point.Empty;
                     var blend = new Blend { Opacity = opacity, AlphaFormat = 1 };
-                    if (!UpdateLayeredWindow(Handle, IntPtr.Zero, ref origin, ref size, dc, ref zero, 0, ref blend, 2))
+                    if (!UpdateLayeredWindow(Handle, IntPtr.Zero, ref origin, ref size, dib.dc, ref zero, 0, ref blend, 2))
                     {
                         Hide();
                         uploaded = false;
@@ -200,7 +205,7 @@ namespace StillLyrics
                         int r = ((color >> 16 & 255) * a + 127) / 255;
                         int g = ((color >> 8 & 255) * a + 127) / 255;
                         int b = ((color & 255) * a + 127) / 255;
-                        Marshal.WriteInt32(pixels, index * 4, a << 24 | r << 16 | g << 8 | b);
+                        Marshal.WriteInt32(dib.pixels, index * 4, a << 24 | r << 16 | g << 8 | b);
                     }
                 }
                 finally { if (data != null) noticeSurface.UnlockBits(data); }
@@ -218,58 +223,17 @@ namespace StillLyrics
                 shown = uploaded = false;
             }
 
-            private bool AllocateSurface()
-            {
-                var info = new DibHeader {
-                    Size = 40, Width = SurfaceSize.Width, Height = -SurfaceSize.Height, Planes = 1, BitCount = 32
-                };
-                dc = CreateCompatibleDC(IntPtr.Zero);
-                if (dc == IntPtr.Zero) return false;
-                bitmap = CreateDIBSection(dc, ref info, 0, out pixels, IntPtr.Zero, 0);
-                if (bitmap == IntPtr.Zero) { DeleteDC(dc); dc = IntPtr.Zero; return false; }
-                original = SelectObject(dc, bitmap);
-                if (original == IntPtr.Zero)
-                {
-                    DeleteObject(bitmap);
-                    DeleteDC(dc);
-                    dc = IntPtr.Zero;
-                    return false;
-                }
-                var clear = new int[SurfaceSize.Width * SurfaceSize.Height];
-                Marshal.Copy(clear, 0, pixels, clear.Length);
-                return true;
-            }
-
             public void Dispose()
             {
                 Detach();
                 if (noticeSurface != null) noticeSurface.Dispose();
-                if (dc != IntPtr.Zero)
-                {
-                    SelectObject(dc, original);
-                    DeleteObject(bitmap);
-                    DeleteDC(dc);
-                    dc = IntPtr.Zero;
-                }
+                dib.Dispose();
             }
 
             [StructLayout(LayoutKind.Sequential)]
             private struct Blend { internal byte Operation, Flags, Opacity, AlphaFormat; }
-            [StructLayout(LayoutKind.Sequential)]
-            private struct DibHeader
-            {
-                internal int Size, Width, Height;
-                internal ushort Planes, BitCount;
-                internal int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ClrUsed, ClrImportant;
-            }
             [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dst, ref Point origin,
                 ref Size size, IntPtr src, ref Point srcOrigin, int key, ref Blend blend, int flags);
-            [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
-            [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref DibHeader info,
-                uint usage, out IntPtr bits, IntPtr section, uint offset);
-            [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
-            [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
-            [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
         }
     }
 }

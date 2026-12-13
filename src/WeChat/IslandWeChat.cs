@@ -154,7 +154,7 @@ namespace StillLyrics
                 }
                 IReadOnlyList<UserNotification> items;
                 using (var timeout = new CancellationTokenSource(5000))
-                    items = await BackgroundPlayback.Complete(listener.GetNotificationsAsync(NotificationKinds.Toast), timeout.Token);
+                    items = await WindowsOperation.Complete(listener.GetNotificationsAsync(NotificationKinds.Toast), timeout.Token);
                 if (closed || generation != sourceGeneration) return;
                 var current = new HashSet<Tuple<uint, DateTimeOffset>>();
                 UserNotification latest = null;
@@ -220,7 +220,7 @@ namespace StillLyrics
                 if (access != UserNotificationListenerAccessStatus.Allowed)
                 {
                     using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
-                        access = await BackgroundPlayback.Complete(listener.RequestAccessAsync(), timeout.Token);
+                        access = await WindowsOperation.Complete(listener.RequestAccessAsync(), timeout.Token);
                 }
                 if (closed || sourceGeneration != generation) return;
                 if (access != UserNotificationListenerAccessStatus.Allowed)

@@ -40,6 +40,7 @@ namespace StillLyrics
         public int Accent { get; set; }
         public int? X { get; set; }
         public int? Y { get; set; }
+        public string DisplayDevice { get; set; }
 
         public Preferences()
         {
@@ -80,13 +81,38 @@ namespace StillLyrics
         }
 
         internal static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StillLyrics", "settings.json");
+        internal string RecoveryStatus = "正常";
         internal static Library Load(string path)
         {
-            if (!File.Exists(path))
-                return new Library();
-            var data = Serializer().Deserialize<Library>(File.ReadAllText(path));
-            if (data == null || data.View == null || data.Songs == null)
-                throw new InvalidDataException("设置文件格式无效。");
+            string backup = path + ".bak";
+            if (!File.Exists(path) && !File.Exists(backup)) return new Library();
+            var data = ReadValid(path);
+            if (data != null) return data;
+            data = ReadValid(backup);
+            bool restored = data != null;
+            if (!restored) data = new Library();
+            data.RecoveryStatus = restored ? "已恢复上一份设置" : "设置损坏，已使用默认值";
+            try { data.Save(path, path + ".damaged-" + Guid.NewGuid().ToString("N")); }
+            catch (IOException) { data.RecoveryStatus += "（未写回）"; }
+            catch (UnauthorizedAccessException) { data.RecoveryStatus += "（未写回）"; }
+            return data;
+        }
+
+        private static Library ReadValid(string path)
+        {
+            if (!File.Exists(path)) return null;
+            Library data;
+            string json = File.ReadAllText(path);
+            try { data = Serializer().Deserialize<Library>(json); }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (FormatException) { return null; }
+            catch (OverflowException) { return null; }
+            catch (InvalidCastException) { return null; }
+            if (data == null || data.View == null || data.Songs == null) return null;
+            data.Songs.RemoveAll(s => s == null || string.IsNullOrWhiteSpace(s.Key) || s.Duration <= 0);
+            if (string.IsNullOrWhiteSpace(data.View.Family)) data.View.Family = "Microsoft YaHei UI";
+            if (float.IsNaN(data.View.FontSize)) data.View.FontSize = 11;
             data.View.Zoom = Math.Max(60, Math.Min(180, data.View.Zoom));
             data.View.Alpha = Math.Max(30, Math.Min(100, data.View.Alpha));
             data.View.GlassTransmission = Math.Max(0, Math.Min(100, data.View.GlassTransmission));
@@ -97,13 +123,18 @@ namespace StillLyrics
 
         internal void Save(string path)
         {
+            Save(path, path + ".bak");
+        }
+
+        private void Save(string path, string backup)
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 File.WriteAllText(temp, Serializer().Serialize(this));
                 if (File.Exists(path))
-                    File.Replace(temp, path, null);
+                    File.Replace(temp, path, backup);
                 else
                     File.Move(temp, path);
             }
@@ -125,6 +156,16 @@ namespace StillLyrics
         internal TrackChoice Choice(Playback song, bool create)
         {
             var entry = Songs.Where(s => s.Key == song.Key && Math.Abs(s.Duration - song.Duration) <= 2).OrderBy(s => Math.Abs(s.Duration - song.Duration)).FirstOrDefault();
+            if (entry == null && !create && !string.IsNullOrEmpty(song.LeadArtist))
+            {
+                // A Connect session sometimes reports only the lead singer. Never choose
+                // between two different recorded duets with the same title and length.
+                string lead = song.Title + "\n" + song.LeadArtist;
+                var matches = Songs.Where(s => Math.Abs(s.Duration - song.Duration) <= 2 &&
+                    (song.Key == lead ? s.Key.StartsWith(lead + "、", StringComparison.Ordinal) :
+                        s.Key == lead && song.Key.StartsWith(lead + "、", StringComparison.Ordinal))).Take(2).ToList();
+                if (matches.Count == 1) return matches[0];
+            }
             if (entry == null && create)
             {
                 entry = new TrackChoice

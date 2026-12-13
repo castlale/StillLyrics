@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace StillLyrics
@@ -14,6 +15,62 @@ namespace StillLyrics
     internal sealed partial class Island
     {
         internal void DisableLivePlaybackForGlassTest() { nextRead = long.MaxValue; }
+        internal void CheckBackgroundLyrics()
+        {
+            View.ShowCover = View.CoverColors = false;
+            probingSpotify = true; // No Spotify panel is available in this fixture.
+            ObservePlayback(new Playback { Title = "第一首", Artist = "A", LeadArtist = "A", Duration = 60, Playing = true });
+            var recovered = new CatalogResult();
+            recovered.Items.Add(new Edition { Lrc = "[00:00.00]Recovered" });
+            coordinator.Remember(recording, recovered);
+            ApplyResult(new CatalogResult { Failures = 1 });
+            CheckLyricsSource();
+            if (!DiagnosticsSnapshot()[9].Contains("秒后")) throw new InvalidOperationException("Retry countdown missing");
+            var command = menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "歌词诊断…");
+            command.PerformClick();
+            if (!diagnostics.Visible || diagnostics.Controls.OfType<ListView>().Single().Items[0].SubItems[1].Text != "第一首 / A")
+                throw new InvalidOperationException("Diagnostics menu and song details");
+            diagnostics.Close();
+            if (retrySeconds != 5 || !lastLine.Contains("自动重试") || fallbackAfter <= clock.ElapsedMilliseconds)
+                throw new InvalidOperationException("Transient failure should wait before retry");
+            fallbackAfter = 0; // Advance the scheduled deadline.
+            CheckLyricsSource();
+            if (lastLine != "Recovered" || retrySeconds != 0 || fallbackAfter != long.MaxValue)
+                throw new InvalidOperationException("Due retry should load lyrics without the Spotify window");
+            ApplyResult(new CatalogResult());
+            if (!lastLine.Contains("已识别") || !lastLine.Contains("未匹配") || retrySeconds != 0 ||
+                fallbackAfter != long.MaxValue)
+                throw new InvalidOperationException("A clean catalog miss has a distinct status");
+            track.Position = track.Duration;
+            playbackClock.Clear();
+            playbackClock.Observe(track, clock.ElapsedMilliseconds - 5000);
+            UpdateText();
+            if (lastLine != "等待 Spotify 更新曲目") throw new InvalidOperationException("Stale metadata after track end");
+            ApplyResult(new CatalogResult { Failures = 1 });
+            var song = new Playback { Title = "第二首", Artist = "B", LeadArtist = "B", Duration = 90, Position = 8, Playing = true };
+            var second = new CatalogResult();
+            second.Items.Add(new Edition { Lrc = "[00:01.00]Intro\n[00:07.00]New song" });
+            coordinator.Remember(song, second);
+            ObservePlayback(song);
+            if (retrySeconds != 0 || lastLine.Contains("重试")) throw new InvalidOperationException("New track clears previous retry");
+            fallbackAfter = 0;
+            ObservePlayback(song);
+            if (lastLine != "New song" || !lastInfo.Contains("第二首"))
+                throw new InvalidOperationException("Background track change updates title and synchronized line");
+            Use(new Edition { Lrc = "[00:07]First result\n[00:12]Next" });
+            var upgraded = new CatalogResult();
+            upgraded.Items.Add(new Edition { Lrc = "[00:07]Improved\n[00:12]New timing" });
+            ApplyResult(upgraded);
+            if (lastLine != "First result") throw new InvalidOperationException("Do not replace a line mid-phrase");
+            playbackClock.Clear();
+            song.Position = 13;
+            ObservePlayback(song);
+            UpdateText();
+            if (lastLine != "New timing") throw new InvalidOperationException("Upgrade at next line");
+            SetIdle();
+            UpdateText();
+            if (lastLine != "等待 Spotify 同步曲目") throw new InvalidOperationException("No track reported");
+        }
         internal void CheckCompactGlass()
         {
             nextRead = long.MaxValue;
@@ -93,6 +150,9 @@ namespace StillLyrics
                 {
                     SetCoverPalette(cover);
                     AdvancePalette(350);
+                    var paletteWait = Stopwatch.StartNew();
+                    while (Ink != CoverColors.Ink(cover) && paletteWait.ElapsedMilliseconds < 600)
+                    { Application.DoEvents(); Thread.Sleep(1); }
                     Refresh();
                     var lens = ActiveLens;
                     if (lens == null || Ink != CoverColors.Ink(cover)) throw new InvalidOperationException("composited cover ink");
@@ -214,10 +274,11 @@ namespace StillLyrics
             View.GlassRefraction = 50;
         }
 
-        private int testGlassSamples, testGlassChanges;
+        private int testGlassSamples, testGlassChanges, testWindowSamples;
         partial void OnGlassSample(bool changed)
         {
             testGlassSamples++;
+            if (motionSource.UsingWindow) testWindowSamples++;
 
             if (changed) testGlassChanges++;
         }
@@ -265,16 +326,32 @@ namespace StillLyrics
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("winmm.dll")]
+        private static extern uint timeBeginPeriod(uint period);
+        [System.Runtime.InteropServices.DllImport("winmm.dll")]
+        private static extern uint timeEndPeriod(uint period);
+
         private void MeasureGlassFrames(Action moveBackdrop, int sourceInterval, Func<int> independentDraws = null)
         {
+            // Only the synthetic producer and test message pump use 1 ms waits.
+            // A coarse Windows timer otherwise caps the moving source itself at ~64 Hz.
+            bool precise = timeBeginPeriod(1) == 0;
+            try { MeasureStripeMotion(moveBackdrop, sourceInterval, independentDraws); }
+            finally { if (precise) timeEndPeriod(1); }
+        }
+
+        private void MeasureStripeMotion(Action moveBackdrop, int sourceInterval, Func<int> independentDraws)
+        {
+            int refresh;
             using (var monitor = new DisplayFrameClock())
             {
                 string device = Screen.FromControl(this).DeviceName;
                 monitor.SelectOutput(device, 0);
+                refresh = monitor.RefreshHz;
                 Console.WriteLine("Target display {0}: {1} Hz, output clock available: {2}", device, monitor.RefreshHz, monitor.HasOutputClock);
             }
             var times = new List<double>();
-            int revision = -1;
+            int revision = testGlassChanges, directStart = testWindowSamples;
             PaintEventHandler painted = (s, e) =>
             {
                 if (backdrop == null || revision == testGlassChanges || !e.ClipRectangle.Contains(Width / 2, Height / 2)) return;
@@ -294,13 +371,23 @@ namespace StillLyrics
             }
             Paint -= painted;
             if (independentDraws != null) sources = independentDraws();
+            if (independentDraws != null && refresh >= 120 && sources / run.Elapsed.TotalSeconds <= 120)
+                throw new InvalidOperationException("inconclusive high-refresh test: stripe producer did not exceed 120 fps");
             if (times.Count < 5 || !FollowGlassMotion) throw new InvalidOperationException("glass failed to follow moving background");
             var gaps = times.Skip(1).Select((t, i) => t - times[i]).OrderBy(x => x).ToArray();
+            Console.WriteLine("Full interval: {0:F1} changed paints/s, {1}/{2} verified window samples",
+                times.Count / run.Elapsed.TotalSeconds, testWindowSamples - directStart, testGlassSamples - samples);
             Console.WriteLine("Moving {0}, stripe interval {1} ms: {2:F1} source draws/s, {3:F1} samples/s, {4:F1} distinct painted fps, p95 {5:F1} ms, {6:F1} source changes captured/s",
                 View.Compact ? "compact" : "wide", sourceInterval, sources / run.Elapsed.TotalSeconds,
                 (testGlassSamples - samples) / run.Elapsed.TotalSeconds, 1000 / gaps.Average(), gaps[(int)Math.Ceiling(gaps.Length * .95) - 1],
                 (testGlassChanges - changes) / run.Elapsed.TotalSeconds);
+            if (independentDraws != null && refresh >= 120 && sources / run.Elapsed.TotalSeconds > 120 &&
+                testWindowSamples - directStart > (testGlassSamples - samples) / 2 && times.Count / run.Elapsed.TotalSeconds <= 60)
+                throw new InvalidOperationException("verified high-refresh background is still limited to 60 changes/s");
         }
+
+        private EventHandler sampleOpacity;
+        partial void OnFadeSample() { if (sampleOpacity != null) sampleOpacity(this, EventArgs.Empty); }
 
         internal void MeasureAppearanceFrames()
         {
@@ -328,11 +415,11 @@ namespace StillLyrics
                     if (phase == 0) SetCoverPalette(Color.WhiteSmoke);
                     else if (phase == 1)
                     {
-                        // Put the test form around the pointer without moving the user's mouse.
-                        var cursor = Cursor.Position;
-                        Location = new Point(cursor.X - Width / 2, cursor.Y - Height / 2);
+                        // Hold a stationary pointer for the entire fade, even if the user moves the mouse.
+                        hoverPointer = () => new Point(Left + Width / 2, Top + Height / 2);
+                        shiftHeld = () => false;
                         View.HoverHide = true;
-                        RefreshVisibility(cursor);
+                        RefreshVisibility(hoverPointer());
                     }
                     else if (phase == 2)
                     {
@@ -343,15 +430,20 @@ namespace StillLyrics
                     }
                     else
                     {
-                        if (!Visible || Opacity < .99 || PaletteAnimating || BackColor != Color.Navy || animationClockRunning)
-                            throw new InvalidOperationException("overlapping fade and palette did not settle");
+                        // Glass can still sample for 650 ms after reveal. Its idle cutoff is tested separately.
+                        if (!Visible || Opacity < .99 || PaletteAnimating || BackColor != Color.Navy ||
+                            NeedsAnimationFrame() || (animationClockRunning && !FollowGlassMotion))
+                            throw new InvalidOperationException(string.Format("fade/palette: visible={0}, opacity={1}, palette={2}, color={3}, UI={4}, fade age={5}, duration={6}, target={7}, step={8}",
+                                Visible, Opacity, PaletteAnimating, BackColor, NeedsAnimationFrame(), clock.Elapsed.TotalMilliseconds - fadeStarted, fadeDuration, fadeTarget, clock.ElapsedMilliseconds));
                         step.Stop();
                         Close();
                     }
                 };
-                Application.Idle += sample;
+                // A continuously updating desktop may never raise Application.Idle.
+                BackColorChanged += sample;
+                sampleOpacity = sample;
                 try { step.Start(); Application.Run(this); }
-                finally { Application.Idle -= sample; }
+                finally { BackColorChanged -= sample; sampleOpacity = null; }
             }
             ReportFrameIntervals("cover color", samples[0]);
             ReportFrameIntervals("fade out", samples[1]);
@@ -818,8 +910,138 @@ namespace StillLyrics
             }
         }
 
+        private sealed class Preview : IProgress<Edition>
+        {
+            internal Edition First;
+            public void Report(Edition value) { First = value; }
+        }
+
+        private static void CheckLyricsPipeline()
+        {
+            var song = Track(15, true);
+            var fallback = new SessionFallback();
+            var bar = Track(3, true);
+            bar.Title = "Next";
+            Func<Playback> read = () => bar;
+            Check(fallback.Resolve(song, 0, read) == song, "fresh system session");
+            Check(fallback.Resolve(song, 6100, read) == song && fallback.Resolve(song, 7300, read) == song,
+                "frozen minimized panel must not replace session");
+            bar = Track(5, true);
+            bar.Title = "Next";
+            Check(fallback.Resolve(song, 8500, read) == bar, "advancing desktop track supersedes frozen timeline");
+            var fresh = Track(9, true);
+            fresh.Title = "Third";
+            Check(fallback.Resolve(fresh, 8800, read) == fresh, "fresh system song clears bar override");
+            fallback.Reset();
+            Check(fallback.Resolve(song, 9000, read) == song, "reset desktop override on restore");
+            bar = Track(40, true);
+            Check(fallback.Resolve(song, 15500, read) == song, "do not trust a single seek reading");
+            bar = Track(42, true);
+            Check(fallback.Resolve(song, 17000, read) == bar, "advancing desktop seek corrects stale position");
+            var advanced = Track(44, true);
+            advanced.TimelineUpdated = DateTimeOffset.UtcNow;
+            Check(fallback.Resolve(advanced, 18000, read) == advanced, "refreshed timeline reclaims same song");
+
+            var candidate = new Edition { Title = song.Title, Artist = song.Artist, Duration = song.Duration,
+                Lrc = "[00:00]Example", Source = "LRCLIB" };
+            var blank = new Edition { Title = song.Title, Artist = song.Artist, Duration = song.Duration,
+                Lrc = "[00:01] \n[00:02]\u200b", Source = "LRCLIB" };
+            Check(blank.Decode().Count == 0, "empty timestamps must not count as lyrics");
+            var pause = Lyrics.Parse("[00:00]A\n[00:03]\n[00:06]B");
+            Check(pause.Count == 3 && pause.At(4) == "" && pause.At(6) == "B", "retain instrumental gaps between vocal lines");
+            var valid = new Edition { Title = song.Title, Artist = song.Artist, Duration = song.Duration,
+                Lrc = "[00:00]Valid", Source = "网易云" };
+            var earlyChoice = new Preview();
+            var filtered = Catalog.Collect(song, song.Title, false, false, CancellationToken.None, earlyChoice,
+                Task.FromResult(new List<Edition> { blank }), Task.FromResult(new List<Edition> { valid })).GetAwaiter().GetResult();
+            Check(filtered.Items.Single() == valid && earlyChoice.First == valid && filtered.LrStatus == "未匹配",
+                "blank source cannot win preview, ranking or provider status");
+            var ready = Task.FromResult(new List<Edition> { candidate });
+            var slow = new TaskCompletionSource<List<Edition>>();
+            var preview = new Preview();
+            var search = Catalog.Collect(song, song.Title, false, true, CancellationToken.None, preview, ready, slow.Task);
+            Check(preview.First == candidate && !search.IsCompleted, "preview before second source returns");
+            slow.SetException(new IOException("Temporary error"));
+            var result = search.GetAwaiter().GetResult();
+            Check(result.Items.Single() == candidate && result.Failures == 1, "second provider failure preserves first match");
+            Check(result.LrStatus == "已匹配" && result.NeteaseStatus == "查询失败", "report individual sources");
+            using (var cancelled = new CancellationTokenSource())
+            {
+                var late = new TaskCompletionSource<List<Edition>>();
+                var pending = Catalog.Collect(song, song.Title, false, false, cancelled.Token, null, ready, late.Task);
+                cancelled.Cancel();
+                late.SetResult(new List<Edition> { candidate });
+                try { pending.GetAwaiter().GetResult(); throw new InvalidOperationException("Late result after skip"); }
+                catch (OperationCanceledException) { }
+            }
+
+            var folder = Path.Combine(Path.GetTempPath(), "StillLyricsCache-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var cache = new LyricCache(folder);
+                cache.Write(song, blank);
+                Check(!Directory.Exists(folder) || !Directory.GetFiles(folder).Any(), "empty lyrics are never cached");
+                cache.Write(song, candidate);
+                string legacy = Directory.GetFiles(folder).Single();
+                File.WriteAllText(legacy, File.ReadAllText(legacy).Replace("Example", " "));
+                Check(cache.Read(song) == null && !File.Exists(legacy), "discard legacy timestamp-only cache");
+                cache.Write(song, candidate);
+                var reopened = new LyricCache(folder);
+                Check(reopened.Read(song).Decode().At(2) == "Example", "cache survives restart and atomic update");
+                var coordinator = new LyricsCoordinator(folder);
+                CatalogResult restoredLyrics = null;
+                coordinator.Load(song, false, true, false, false, null, r => restoredLyrics = r).GetAwaiter().GetResult();
+                Check(coordinator.Origin == "磁盘缓存" && restoredLyrics.Items[0].Lrc == candidate.Lrc, "coordinator restores disk version");
+                coordinator.Load(song, false, true, false, false, null, r => restoredLyrics = r).GetAwaiter().GetResult();
+                Check(coordinator.Origin == "内存缓存" && !coordinator.Busy, "coordinator reuses memory");
+                Check(reopened.Read(fresh) == null, "different title cannot share cached lyrics");
+                var longer = Track(1, true);
+                longer.Duration += 10;
+                Check(reopened.Read(longer) == null, "reject wrong recording duration");
+                string file = Directory.GetFiles(folder).Single();
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-31));
+                Check(reopened.Read(song) == null, "expire old lyrics");
+                File.WriteAllText(file, "{");
+                Check(reopened.Read(song) == null, "ignore damaged cache");
+                string path = Path.Combine(folder, "settings.json");
+                var settings = new Library();
+                settings.View.Zoom = 120;
+                settings.Choice(song, true).Pinned = candidate;
+                settings.Save(path);
+                settings.View.Zoom = 135;
+                settings.Save(path);
+                File.WriteAllText(path, "{\"View\":");
+                var restored = Library.Load(path);
+                Check(restored.View.Zoom == 120 && restored.Choice(song, false).Pinned.Lrc == candidate.Lrc &&
+                    Library.Load(path).View.Zoom == 120, "restore and repair using previous valid settings");
+                Check(Directory.GetFiles(folder, "*.damaged-*").Length == 1, "preserve damaged input");
+                File.WriteAllText(path + ".bak", "{");
+                File.WriteAllText(path, "null");
+                Check(Library.Load(path).View.Zoom == 100 && Library.Load(path).Songs.Count == 0, "both invalid fall back to defaults");
+            }
+            finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+
+            var featured = Track(10, true);
+            featured.Title = "Test (feat. B)";
+            var wrong = new Edition { Title = "Test (feat. C)", Artist = song.Artist, Duration = song.Duration };
+            Check(!Catalog.Rank(new[] { wrong }, featured, featured.Title).Any(), "different featured artist excluded");
+            wrong.Title = "Test (with B)";
+            Check(Catalog.Rank(new[] { wrong }, featured, featured.Title).Any(), "equivalent guest credit");
+            var library = new Library();
+            var duet = Track(1, true);
+            duet.Artist += "、B";
+            library.Choice(duet, true).Pinned = candidate;
+            Check(library.Choice(song, false).Pinned == candidate, "restore unique pin when session drops a guest");
+            duet.Artist = song.Artist + "、C";
+            library.Choice(duet, true).Pinned = wrong;
+            Check(library.Choice(song, false) == null, "ambiguous guests cannot share a pin");
+            Check(Lyrics.Parse("[ar:Artist]", null, "[2000,1000](2000,1000,0)Hello").At(3) == "Hello",
+                "metadata-only LRC must not suppress timed YRC");
+        }
+
         private static void RunChecks(string[] args)
         {
+            CheckLyricsPipeline();
             if (args.Contains("--frames"))
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -849,6 +1071,21 @@ namespace StillLyrics
             clock.Observe(Track(6, true), 17000);
             Check(clock.Position(18000) == 7, "seek and resume");
             Check(clock.Position(100000) == 60, "track end clamp");
+            Check(clock.WaitingForTrack(100000), "old recording remains after expected end");
+            var nextTrack = Track(1, true);
+            nextTrack.Title = "Next";
+            clock.Observe(nextTrack, 100100);
+            Check(!clock.WaitingForTrack(100100) && clock.Position(101100) == 2, "new system track resumes timing");
+            clock.Observe(Track(60, false), 102000);
+            Check(!clock.WaitingForTrack(180000), "paused at end is not a pending track");
+            var outage = new CatalogResult { Failures = 1 };
+            Check(outage.NextRetrySeconds(0) == 5 && outage.NextRetrySeconds(5) == 10 && outage.NextRetrySeconds(40) == 60
+                && outage.NextRetrySeconds(60) == 60, "provider retry backoff");
+            outage.Instrumental = true;
+            Check(outage.NextRetrySeconds(0) == 0, "confirmed instrumental stops retry");
+            outage.Instrumental = false;
+            outage.Items.Add(new Edition());
+            Check(outage.NextRetrySeconds(10) == 0, "usable result stops retry even if another provider failed");
             var lyrics = Lyrics.Parse("[offset:100]\n[00:02.50][00:10.0]First\n[00:04.20]\n[00:06.000]Second");
             Check(lyrics.At(1) == "", "intro");
             Check(lyrics.At(2.45) == "First", "offset");
@@ -914,10 +1151,50 @@ namespace StillLyrics
             }).GetAwaiter().GetResult();
             Check(queries.SequenceEqual(new[] { "说好不哭/周杰伦" }), "simplified hit skips the fallback lookup");
             Check(ranked.Count == 2 && ranked[0].Duration == 199, "both sources compared and live version excluded");
+            var freedom = new Playback { Title = "想自由", Artist = "林宥嘉", LeadArtist = "林宥嘉", Duration = 277 };
+            var bilingual = new Edition { Title = "想自由(Freedom)", Artist = freedom.Artist, Duration = 282 };
+            var variants = new[] {
+                new Edition { Title = "想自由（Live）", Artist = freedom.Artist, Duration = 277 },
+                new Edition { Title = "想自由 (Club Remix)", Artist = freedom.Artist, Duration = 277 },
+                new Edition { Title = "想自由 (Instrumental)", Artist = freedom.Artist, Duration = 277 },
+                new Edition { Title = "想自由 (Freedom)", Artist = "徐佳莹", Duration = 277 },
+                new Edition { Title = "想自由 (Freedom)", Artist = freedom.Artist, Duration = 284 },
+                new Edition { Title = "想自由 (Freedom)", Artist = freedom.Artist, Duration = 277, Instrumental = true },
+                bilingual
+            };
+            Check(Catalog.Rank(variants, freedom, freedom.Title).SequenceEqual(new[] { bilingual }), "Chinese title with English subtitle and matching singer");
+            foreach (var label in new[] { "KTV", "Backing Track", "TV Size", "Acapella", "A Cappella", "Off Vocal", "Karaoke", "Live", "Radio Edit" })
+            {
+                var version = new Edition { Title = freedom.Title + " (" + label + ")", Artist = freedom.Artist, Duration = 277 };
+                Check(!Catalog.Rank(new[] { version }, freedom, freedom.Title).Any(), "reject recording label " + label);
+                Check(Catalog.Rank(new[] { version }, freedom, version.Title).Any(), "explicit query keeps " + label);
+            }
+            Check(!Catalog.Rank(variants, freedom, "想自由 (Acoustic)").Any(), "versioned query cannot fall back to another subtitle");
+            var exactTitle = new Edition { Title = freedom.Title, Artist = freedom.Artist, Duration = 283, Lrc = "[00:01]Exact" };
+            Check(Catalog.Rank(new[] { bilingual, exactTitle }, freedom, freedom.Title).First() == exactTitle, "exact title before translated subtitle");
+            freedom.Album = "美妙生活";
+            var albumMatch = new Edition { Title = freedom.Title, Artist = freedom.Artist, Album = "美妙生活", Duration = 278 };
+            var compilation = new Edition { Title = freedom.Title, Artist = freedom.Artist, Album = "精选", Duration = 277 };
+            Check(Catalog.Rank(new[] { compilation, albumMatch }, freedom, freedom.Title).First() == albumMatch,
+                "prefer same album within the exact duration band");
+            freedom.Album = null;
+            var fastTranslation = new Edition { Title = "想自由（Freedom）", Artist = freedom.Artist, Duration = 277, Lrc = "[00:01]Alternate" };
+            var exactPending = new TaskCompletionSource<List<Edition>>();
+            var early = new Preview();
+            var combined = Catalog.Collect(freedom, freedom.Title, false, false, CancellationToken.None, early,
+                Task.FromResult(new List<Edition> { fastTranslation }), exactPending.Task);
+            Check(early.First == null, "translated subtitle waits for the other source");
+            exactPending.SetResult(new List<Edition> { exactTitle });
+            Check(combined.GetAwaiter().GetResult().Items.First() == exactTitle, "exact title wins even if the other source responds first");
             var theme = new Playback { Title = "心湖 (《影之刃零》主题曲)", Artist = "張靚穎", LeadArtist = "張靚穎", Duration = 274 };
             var themeEdition = new Edition { Title = "心湖", Artist = "张靓颖", Aliases = new[] { "《影之刃零》主题曲" }, Duration = 279.05 };
             Check(Catalog.Rank(new[] { themeEdition }, theme, theme.Title).Any(), "catalog alias and simplified artist");
             Check(!Catalog.Rank(new[] { themeEdition }, theme, "心湖 (Live)").Any(), "unverified suffix still rejected");
+            var filmSong = new Playback { Title = "我乘著風飛過來 (《熊出沒之熊心歸來》插曲)", Artist = "洪辰", LeadArtist = "洪辰", Duration = 227 };
+            var filmEdition = new Edition { Title = "我乘着风飞过来", Artist = "洪辰、宁桓宇", Album = "熊出没之熊心归来 动画电影原声带", Duration = 232.268 };
+            Check(Catalog.Rank(new[] { filmEdition }, filmSong, filmSong.Title).Any(), "same film soundtrack with an additional singer");
+            filmEdition.Album = "另一部电影";
+            Check(!Catalog.Rank(new[] { filmEdition }, filmSong, filmSong.Title).Any(), "different film not interchangeable");
             var duet = new Playback { Title = "說好不哭", Artist = "周杰倫、五月天 阿信", LeadArtist = "周杰倫", Duration = 216 };
             var duetEdition = new Edition { Title = "说好不哭 (with 五月天阿信)", Artist = "周杰伦", Duration = 217 };
             Check(Catalog.Rank(new[] { duetEdition }, duet, duet.Title).Any(), "guest credited in title");
@@ -963,10 +1240,12 @@ namespace StillLyrics
             {
                 if (File.Exists(path))
                     File.Delete(path);
+                if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
             }
 
             if (args.Contains("--window"))
             {
+                using (var island = new Island(new Library(), path)) island.CheckBackgroundLyrics();
                 using (var chat = new Form { TopMost = true, StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(180, 240, 340, 260) })
                 using (var cover = new Form { TopMost = true, StartPosition = FormStartPosition.Manual, Bounds = chat.Bounds })
                 {
@@ -1071,6 +1350,29 @@ namespace StillLyrics
                     var screen = Screen.PrimaryScreen;
                     Check(island.Top >= screen.WorkingArea.Top && (screen.WorkingArea.Top == screen.Bounds.Top || island.Top > screen.WorkingArea.Top), "reset clears top taskbar");
                     var compact = look.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("紧凑灵动岛"));
+                    var monitors = island.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "切换显示器");
+                    foreach (bool compactMode in new[] { false, true })
+                    {
+                        if (settings.View.Compact != compactMode) compact.PerformClick();
+                        foreach (var target in Screen.AllScreens)
+                        {
+                            island.ContextMenuStrip.Show(island, Point.Empty);
+                            var items = monitors.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+                            var screens = Screen.AllScreens.OrderBy(s => s.DeviceName).ToArray();
+                            Check(items.Length == screens.Length && items.Count(i => i.Checked) == 1, "monitor menu reflects the desktop");
+                            island.ContextMenuStrip.Close();
+                            items[Array.FindIndex(screens, s => s.DeviceName == target.DeviceName)].PerformClick();
+                            Check(target.Bounds.Contains(island.Bounds) && settings.View.DockTop, "monitor selection moves docked island");
+                            if (compactMode)
+                                Check(island.Width == Math.Min(target.WorkingArea.Width, (int)Math.Round(416 * Island.DisplayScale(target) * settings.View.Zoom / 100.0)),
+                                    "compact width follows the selected monitor DPI");
+                            using (var reopened = new Island(Library.Load(path), path))
+                                Check(target.Bounds.Contains(reopened.Bounds), "selected display restored from saved preferences");
+                            Console.WriteLine("Monitor switch and restore: {0}, compact={1}, scale={2}", target.DeviceName, compactMode, Island.DisplayScale(target));
+                        }
+                    }
+                    compact.PerformClick();
+                    behavior.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "恢复到主屏顶部").PerformClick();
                     var wide = island.Size;
                     compact.PerformClick();
                     var notch = island.Bounds;
@@ -1140,6 +1442,7 @@ namespace StillLyrics
                 using (var island = new Island(compactSettings, path))
                     island.MeasureLyricFrames();
                 if (File.Exists(path)) File.Delete(path);
+                if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
                 using (var picker = new VersionPicker(sample, true, true))
                 {
                     Check(picker.ActiveControl is TextBox, "keyboard starts in the song search field");
@@ -1153,11 +1456,21 @@ namespace StillLyrics
             {
                 CheckFrostedWindow(path);
                 using (var island = new Island(new Library(), path)) island.CheckCompactGlass();
+                if (File.Exists(path)) File.Delete(path);
+                if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
             }
 
             if (args.Contains("--online"))
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                var freedomResult = Catalog.Find(freedom, freedom.Title, false, true, true, CancellationToken.None).GetAwaiter().GetResult();
+                var freedomMatch = freedomResult.Items.FirstOrDefault();
+                Line afterFreedom = null;
+                var atFreedom = freedomMatch == null ? null : freedomMatch.Decode().CurrentAndNext(133, out afterFreedom);
+                Check(atFreedom != null && freedomMatch.Artist == freedom.Artist && atFreedom.Text.Length > 0 &&
+                    atFreedom.At > 120 && afterFreedom != null && afterFreedom.At <= 140,
+                    "reported 想自由 has a timed lyric at 2:13");
+                Console.WriteLine("Freedom: {0} id={1} lines={2} duration={3}", freedomMatch.Source, freedomMatch.Id, freedomMatch.Decode().Count, freedomMatch.Duration);
                 sample.Duration = 195;
                 var found = Catalog.Find(sample, sample.Title, true, true, true, CancellationToken.None).GetAwaiter().GetResult();
                 foreach (var name in new[]
@@ -1179,6 +1492,10 @@ namespace StillLyrics
                 Check(vocal != null && vocal.Id == "2692390754" && vocal.Decode().At(112).Length > 0, "live original has a synced line at reported playback position");
                 Console.WriteLine("第57次取消发送 id=" + vocal.Id + " lines=" + vocal.Decode().Count + " source=" + vocal.Source);
                 var themeResult = Catalog.Find(theme, theme.Title, false, true, true, CancellationToken.None).GetAwaiter().GetResult();
+                var filmResult = Catalog.Find(filmSong, filmSong.Title, false, true, true, CancellationToken.None).GetAwaiter().GetResult();
+                var filmMatch = filmResult.Items.FirstOrDefault();
+                Check(filmMatch != null && filmMatch.Id == "2116120347" && filmMatch.Decode().At(77).Length > 0, "reported film song resolves to timed lyrics");
+                Console.WriteLine("Film song: {0}, id={1}, timed lines={2}", filmMatch.Source, filmMatch.Id, filmMatch.Decode().Count);
                 var matched = themeResult.Items.FirstOrDefault(x => x.Id == "3455169579" && x.Decode().Count > 0);
                 Check(matched != null, "live 心湖 soundtrack match");
                 Console.WriteLine("心湖 timed lines=" + matched.Decode().Count + " source=" + matched.Source + " duration=" + matched.Duration);
@@ -1227,7 +1544,7 @@ namespace StillLyrics
             lib.View.Compact = false;
             var area = Screen.PrimaryScreen.WorkingArea;
             lib.View.X = area.Left + 70;
-            lib.View.Y = area.Bottom - 170;
+            lib.View.Y = area.Top + area.Height / 2;
             lib.View.DockTop = lib.View.HideFullscreen = lib.View.HidePaused = lib.View.HoverHide = false;
             lib.View.CoverColors = lib.View.ShowCover = lib.View.ShowTransport = false;
             lib.View.Background = Color.FromArgb(72, 72, 72).ToArgb();
@@ -1249,9 +1566,11 @@ namespace StillLyrics
                 {
                     half.Left = pass == 0 ? mid : 0;
                     backing.Refresh();
-                    for (int frame = 0; frame < 35; frame++) { Application.DoEvents(); Thread.Sleep(15); }
-                    island.UpdateBackdrop(100000L * (pass + 1));
-                    island.Refresh();
+                    // Wait for the asynchronous material and fade to settle on screen.
+                    var settle = Stopwatch.StartNew();
+                    do { Application.DoEvents(); Thread.Sleep(10); }
+                    while ((island.Opacity < .99 || settle.ElapsedMilliseconds < 700) && settle.ElapsedMilliseconds < 1800);
+                    Check(island.Opacity >= .99, "glass reveal settled before measurement");
                     var pt = island.PointToScreen(new Point(mid, island.Height - 7));
                     Check(GetForegroundWindow() != island.Handle && WindowFromPoint(pt) == island.Handle, "unfocused glass is visible");
                     using (var strip = new Bitmap(121, 1))
