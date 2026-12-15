@@ -1,3 +1,10 @@
+# StillLyrics
+
+A compact Spotify lyrics display for Windows with playback controls and WeChat notification cues.
+
+<details>
+<summary>简体中文</summary>
+
 # 定格词岛 · StillLyrics
 
 在 Windows 桌面顶部跟着 Spotify 看歌词。默认的紧凑灵动岛用一行显示当前句，鼠标停在岛上任意位置时，按住 Shift 就会展开播放控件。微信在后台闪烁时，词岛会暂时变成一张绿色提醒卡，点一下就能打开微信。
@@ -94,3 +101,5 @@ Spotify 实时歌词不可用且没有缓存时，词岛并行查询备用词库
 修改功能时，可在 [tests/TimingCheck.cs](tests/TimingCheck.cs) 中补充对应场景，并通过根目录的 [build.ps1](build.ps1) 运行检查。微信通知版的安装脚本和打包清单在 [packaging](packaging)。
 
 项目代码采用 [MIT 许可证](LICENSE)。歌词及专辑封面归各自权利人所有。
+
+</details>
