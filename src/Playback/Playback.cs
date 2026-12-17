@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Windows.Automation;
 
 namespace StillLyrics
@@ -10,13 +11,25 @@ namespace StillLyrics
     internal sealed class Playback
     {
         public string Title, Artist, LeadArtist, Album;
-        public int Position, Duration;
+        internal string SpotifyId;
+        internal Func<Edition, bool> IsExcluded;
+        public double Position;
+        public int Duration;
         public bool Playing;
+        internal bool PlayerMinimized;
         internal DateTimeOffset TimelineUpdated;
         public string Key { get { return Title + "\n" + Artist; } }
         public bool SameRecording(Playback other)
         {
-            return other != null && Key == other.Key && Math.Abs(Duration - other.Duration) <= 2;
+            return other != null && Key == other.Key && Math.Abs(Duration - other.Duration) <= 2 &&
+                (string.IsNullOrEmpty(SpotifyId) || string.IsNullOrEmpty(other.SpotifyId) || SpotifyId == other.SpotifyId) &&
+                CompatibleAlbum(other.Album);
+        }
+        internal bool CompatibleAlbum(string other)
+        {
+            // The desktop bar may omit the album even when Windows knows it.
+            return string.IsNullOrWhiteSpace(Album) || string.IsNullOrWhiteSpace(other) ||
+                string.Equals(Album.Trim(), other.Trim(), StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -45,7 +58,8 @@ namespace StillLyrics
             var bar = readBar();
             nextCheck = now + 3000;
             if (bar == null) return confirmed ?? current;
-            if (bar.SameRecording(current) && Math.Abs(bar.Position - current.Position) <= 5)
+            if (bar.SameRecording(current) && bar.Playing == current.Playing &&
+                Math.Abs(bar.Position - current.Position) <= 5)
             {
                 candidate = confirmed = null;
                 return current;
@@ -67,22 +81,40 @@ namespace StillLyrics
     internal sealed class PlaybackClock
     {
         private long anchor;
+        private double anchorPosition, reportedPosition;
+        private bool playing;
         private Playback last;
         public void Observe(Playback item, long now)
         {
-            if (!item.SameRecording(last) || item.Playing != last.Playing ||
-                item.Position != last.Position) anchor = now;
+            bool reset = !item.SameRecording(last) || !playing || !item.Playing;
+            if (!reset && item.Position != reportedPosition)
+            {
+                // An advancing whole-second label represents [n, n + 1). Re-anchoring
+                // inside that interval would replay up to a second of lyrics each poll.
+                double ahead = Project(now) - item.Position;
+                bool backward = item.Position < reportedPosition && item.Position != Math.Floor(reportedPosition);
+                reset = backward || ahead < 0 || ahead >= 1;
+            }
+            if (reset)
+            {
+                anchor = now;
+                anchorPosition = item.Position;
+            }
+            reportedPosition = item.Position;
+            playing = item.Playing;
             last = item;
+        }
+        private double Project(long now)
+        {
+            return anchorPosition + (playing ? Math.Max(0, now - anchor) / 1000.0 : 0);
         }
         public double Position(long now)
         {
-            if (last == null) return 0;
-            double delta = last.Playing ? Math.Max(0, now - anchor) / 1000.0 : 0;
-            return Math.Min(last.Duration, last.Position + delta);
+            return last == null ? 0 : Math.Min(last.Duration, Project(now));
         }
         public bool WaitingForTrack(long now)
         {
-            return last != null && last.Playing && last.Position + (now - anchor) / 1000.0 >= last.Duration + 4;
+            return last != null && playing && Project(now) >= last.Duration + 4;
         }
         public void Clear() { last = null; }
     }
@@ -118,6 +150,18 @@ namespace StillLyrics
             return false;
         }
 
+        private static string TitleLinkId(AutomationElement link)
+        {
+            try
+            {
+                var value = link.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string;
+                return SpotifyTrackId.ParseLink(value);
+            }
+            // Hyperlink providers may omit Value even when the title itself is available.
+            catch (InvalidOperationException) { return null; }
+            catch (System.Runtime.InteropServices.COMException) { return null; }
+        }
+
         public Playback Read()
         {
             try
@@ -127,8 +171,10 @@ namespace StillLyrics
                 var cache = new CacheRequest();
                 cache.Add(AutomationElement.NameProperty);
                 cache.Add(AutomationElement.ControlTypeProperty);
+                cache.Add(ValuePattern.ValueProperty);
                 cache.AutomationElementMode = AutomationElementMode.None;
                 var links = new List<string>();
+                string spotifyId = null;
                 var times = new List<int>();
                 bool? playing = null;
                 using (cache.Activate())
@@ -138,7 +184,11 @@ namespace StillLyrics
                         var name = (el.Cached.Name ?? "").Trim();
                         var type = el.Cached.ControlType;
                         if (type == ControlType.Hyperlink && times.Count == 0 && name.Length > 0)
+                        {
+                            // Only the title link can identify this track. Artist links and labels cannot.
+                            if (links.Count == 0) spotifyId = TitleLinkId(el);
                             links.Add(name);
+                        }
                         if (type == ControlType.Button)
                         {
                             if (name == "暂停" || name == "暫停" || name == "Pause") playing = true;
@@ -156,7 +206,7 @@ namespace StillLyrics
                 int position = times[0], end = times[times.Count - 1];
                 int duration = end < 0 ? position - end : end;
                 if (position < 0 || duration <= 0 || position > duration + 1) return null;
-                return new Playback { Title = links[0], LeadArtist = links[1],
+                return new Playback { Title = links[0], LeadArtist = links[1], SpotifyId = spotifyId,
                     Artist = string.Join("、", links.Skip(1)), Duration = duration,
                     Position = position, Playing = playing.Value };
             }
@@ -164,7 +214,7 @@ namespace StillLyrics
             catch (System.Runtime.InteropServices.COMException) { bar = null; return null; }
         }
 
-        internal static bool Seek(Playback expected, int seconds)
+        internal static bool Seek(Playback expected, int seconds, CancellationToken token)
         {
             var root = FindBar();
             if (root == null || !expected.SameRecording(new SpotifyBar { bar = root }.Read())) return false;
@@ -182,7 +232,9 @@ namespace StillLyrics
                         if (range == null || range.Current.IsReadOnly) return false;
                         var info = range.Current;
                         if (info.Maximum <= info.Minimum || !expected.SameRecording(new SpotifyBar { bar = root }.Read())) return false;
-                        range.SetValue(info.Minimum + (info.Maximum - info.Minimum) * seconds / expected.Duration);
+                        double value = info.Minimum + (info.Maximum - info.Minimum) * seconds / expected.Duration;
+                        if (token.IsCancellationRequested) return false;
+                        range.SetValue(value);
                         return true;
                     }
                     afterElapsed = true;

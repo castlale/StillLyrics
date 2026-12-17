@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -10,12 +10,14 @@ namespace StillLyrics
     internal sealed class Word
     {
         public double Start;
+        internal double? End;
         public int EndIndex;
     }
 
     internal sealed class Line
     {
         public double At;
+        public double Until = double.PositiveInfinity;
         public string Text, Translation;
         public List<Word> Words = new List<Word>();
         public int Highlight(double time)
@@ -32,14 +34,16 @@ namespace StillLyrics
         }
     }
 
-    internal sealed class Lyrics
+    internal sealed partial class Lyrics
     {
-        private static readonly Regex Stamp = new Regex(@"\[(\d{1,3}):([0-5]\d)(?:[\.:](\d{1,3}))?\]", RegexOptions.Compiled);
-        private static readonly Regex WordStamp = new Regex(@"<(\d{1,3}):([0-5]\d)(?:[\.:](\d{1,3}))?>", RegexOptions.Compiled);
-        private static readonly Regex YrcLine = new Regex(@"^\[(\d+),\d+\]", RegexOptions.Compiled);
-        private static readonly Regex YrcWord = new Regex(@"\((\d+),\d+,\d+\)([^(\r\n]*)", RegexOptions.Compiled);
-        private static readonly Regex VisibleText = new Regex(@"[^\s\p{Cf}\p{Cc}]");
+        private static readonly char[] LineBreaks = { '\r', '\n' };
+        private static readonly Regex Stamp = new Regex(@"\[([0-9]{1,3}):([0-5][0-9])(?:[.:]([0-9]{1,3}))?\]", RegexOptions.Compiled);
+        private static readonly Regex WordStamp = new Regex(@"<([0-9]{1,3}):([0-5][0-9])(?:[.:]([0-9]{1,3}))?>", RegexOptions.Compiled);
+        private static readonly Regex YrcLine = new Regex(@"^\[([0-9]+),[0-9]+\]", RegexOptions.Compiled);
+        private static readonly Regex YrcWord = new Regex(@"\(([0-9]+),[0-9]+,[0-9]+\)", RegexOptions.Compiled);
+        private static readonly Regex VisibleText = new Regex(@"[^\s\p{Cf}\p{Cc}\uFFFD]");
         private readonly List<Line> lines = new List<Line>();
+        private Line[] backing, overlapping;
         public int Count
         {
             get
@@ -50,6 +54,38 @@ namespace StillLyrics
 
         public bool HasWords { get; private set; }
         public bool HasTranslation { get; private set; }
+
+        internal static string ReadFile(string path)
+        {
+            const string error = "无法正确读取歌词编码，请将文件另存为 UTF-8 后重试。";
+            try
+            {
+                var text = DecodeFile(File.ReadAllBytes(path));
+                if (text.IndexOf('\0') >= 0 || text.IndexOf('\uFFFD') >= 0)
+                    throw new InvalidDataException(error);
+                return text;
+            }
+            catch (DecoderFallbackException ex) { throw new InvalidDataException(error, ex); }
+        }
+
+        private static string DecodeFile(byte[] bytes)
+        {
+            var utf8 = new UTF8Encoding(true, true);
+            // A BOM is authoritative. Check UTF-32 before its overlapping UTF-16 prefix.
+            foreach (var encoding in new Encoding[] { new UTF32Encoding(false, true, true),
+                new UTF32Encoding(true, true, true), new UnicodeEncoding(false, true, true),
+                new UnicodeEncoding(true, true, true), utf8 })
+            {
+                var prefix = encoding.GetPreamble();
+                if (bytes.Take(prefix.Length).SequenceEqual(prefix))
+                    return encoding.GetString(bytes, prefix.Length, bytes.Length - prefix.Length);
+            }
+            try { return utf8.GetString(bytes); }
+            catch (DecoderFallbackException)
+            {
+                return Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(bytes);
+            }
+        }
 
         private static double Time(Match m)
         {
@@ -66,27 +102,29 @@ namespace StillLyrics
             var result = new Lyrics();
             var ordered = new SortedDictionary<double, Line>();
             raw = raw ?? "";
-            var offset = Regex.Match(raw, @"\[offset:\s*([+-]?\d+)\s*\]", RegexOptions.IgnoreCase);
+            var offset = Regex.Match(raw, @"\[offset:\s*([+-]?[0-9]+)\s*\]", RegexOptions.IgnoreCase);
             int ms = 0;
             if (offset.Success)
                 int.TryParse(offset.Groups[1].Value, out ms);
-            foreach (string row in raw.Split('\n'))
+            foreach (string row in raw.Split(LineBreaks, StringSplitOptions.RemoveEmptyEntries))
             {
                 var stamps = Stamp.Matches(row);
                 if (stamps.Count == 0)
                     continue;
                 string body = Stamp.Replace(row, "").Trim();
                 var markers = WordStamp.Matches(body);
+                string text = WordStamp.Replace(body, "");
+                if (!VisibleText.IsMatch(text)) text = "";
                 foreach (Match stamp in stamps)
                 {
                     double at = Time(stamp) - ms / 1000.0;
                     var line = new Line
                     {
                         At = at,
-                        Text = WordStamp.Replace(body, "")
+                        Text = text
                     };
                     int prefix = markers.Count == 0 ? 0 : markers[0].Index;
-                    for (int i = 0; i < markers.Count; i++)
+                    for (int i = 0; text.Length > 0 && i < markers.Count; i++)
                     {
                         var mark = markers[i];
                         int next = i + 1 < markers.Count ? markers[i + 1].Index : body.Length;
@@ -109,56 +147,79 @@ namespace StillLyrics
 
             if (!string.IsNullOrWhiteSpace(yrc))
             {
-                bool hasTimedText = ordered.Values.Any(line => VisibleText.IsMatch(line.Text));
-                if (!hasTimedText) ordered.Clear();
-                foreach (string row in yrc.Split('\n'))
+                bool hasLrc = ordered.Values.Any(line => line.Text.Length > 0);
+                if (!hasLrc) ordered.Clear();
+                var paired = new HashSet<Line>();
+                foreach (string row in yrc.Split(LineBreaks, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var start = YrcLine.Match(row);
-                    if (!start.Success)
+                    int lineMs;
+                    if (!start.Success || !int.TryParse(start.Groups[1].Value, out lineMs))
                         continue;
-                    var line = new Line
-                    {
-                        At = double.Parse(start.Groups[1].Value, CultureInfo.InvariantCulture) / 1000
-                    };
+                    var line = new Line { At = lineMs / 1000.0 };
                     var body = new StringBuilder();
-                    foreach (Match m in YrcWord.Matches(row))
+                    var words = YrcWord.Matches(row);
+                    for (int i = 0; i < words.Count; i++)
                     {
-                        body.Append(m.Groups[2].Value);
-                        double startAt = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) / 1000;
+                        int wordMs;
+                        var word = words[i];
+                        if (!int.TryParse(word.Groups[1].Value, out wordMs)) continue;
+                        // Only a complete timing tuple ends a word. Parentheses can be lyrics.
+                        int from = word.Index + word.Length;
+                        int to = i + 1 < words.Count ? words[i + 1].Index : row.Length;
+                        body.Append(row, from, to - from);
+                        double startAt = wordMs / 1000.0;
                         // Some YRC tracks encode untimed spaces with (0,0,0).
                         if (startAt >= line.At && (line.Words.Count == 0 || startAt >= line.Words[line.Words.Count - 1].Start))
                             line.Words.Add(new Word { Start = startAt, EndIndex = body.Length });
                     }
 
                     line.Text = body.ToString();
-                    if (line.Text.Length == 0)
+                    if (line.Text.Length == 0) continue;
+                    if (!VisibleText.IsMatch(line.Text))
+                    {
+                        if (!hasLrc && !ordered.ContainsKey(line.At))
+                            ordered[line.At] = new Line { At = line.At, Text = "" };
                         continue;
-                    // Pair the line by text as well as time: line and word tracks can have slightly different stamps.
-                    var prior = ordered.Values.Where(x => Math.Abs(x.At - line.At) < 1.5 && Compact(x.Text) == Compact(line.Text)).OrderBy(x => Math.Abs(x.At - line.At)).FirstOrDefault();
+                    }
+                    if (!hasLrc)
+                    {
+                        ordered[line.At] = line;
+                        continue;
+                    }
+                    // Pair only with an unused LRC row, never another occurrence in the YRC track.
+                    var key = Compact(line.Text);
+                    var prior = ordered.Values.Where(x => Math.Abs(x.At - line.At) < 1.5 && !paired.Contains(x) &&
+                        x.Text.Length > 0 && Compact(x.Text) == key).OrderBy(x => Math.Abs(x.At - line.At)).FirstOrDefault();
                     if (prior != null)
                     {
+                        paired.Add(prior);
                         prior.Text = line.Text;
                         prior.Words = line.Words;
                     }
-                    else if (!hasTimedText)
-                        ordered[line.At] = line;
                 }
             }
 
             // A blank line can mark a deliberate break. Reject only an entirely empty track.
-            if (!ordered.Values.Any(line => VisibleText.IsMatch(line.Text))) return result;
+            if (!ordered.Values.Any(line => line.Text.Length > 0)) return result;
             result.lines.AddRange(ordered.Values);
+            return result.Finish(translated);
+        }
+
+        private Lyrics Finish(string translated, bool preferEmbedded = false)
+        {
             if (!string.IsNullOrWhiteSpace(translated))
                 foreach (var line in Parse(translated).lines)
                 {
-                    var original = result.lines.Where(x => Math.Abs(x.At - line.At) < 0.25).OrderBy(x => Math.Abs(x.At - line.At)).FirstOrDefault();
-                    if (original != null && original.Text != line.Text && line.Text.Length > 0)
+                    var original = lines.Where(x => Math.Abs(x.At - line.At) < 0.25).OrderBy(x => Math.Abs(x.At - line.At)).FirstOrDefault();
+                    if (original != null && original.Text != line.Text && line.Text.Length > 0 &&
+                        (!preferEmbedded || string.IsNullOrWhiteSpace(original.Translation)))
                         original.Translation = line.Text;
                 }
 
-            result.HasWords = result.lines.Any(x => x.Words.Count > 0);
-            result.HasTranslation = result.lines.Any(x => !string.IsNullOrWhiteSpace(x.Translation));
-            return result;
+            HasWords = lines.Any(x => x.Words.Count > 0);
+            HasTranslation = lines.Any(x => !string.IsNullOrWhiteSpace(x.Translation));
+            return this;
         }
 
         private static string Compact(string s)
@@ -174,7 +235,7 @@ namespace StillLyrics
             return current;
         }
 
-        internal Line CurrentAndNext(double time, out Line next)
+        private int NextIndex(double time)
         {
             int lo = 0, hi = lines.Count;
             while (lo < hi)
@@ -186,8 +247,38 @@ namespace StillLyrics
                     hi = mid;
             }
 
-            next = lo < lines.Count ? lines[lo] : null;
-            return lo == 0 ? null : lines[lo - 1];
+            return lo;
+        }
+
+        internal Line CurrentAndNext(double time, out Line next)
+        {
+            int index = NextIndex(time);
+            next = index < lines.Count ? lines[index] : null;
+            if (index == 0) return null;
+            var lead = lines[index - 1];
+            if (time < lead.Until) return lead;
+            // Resume a longer phrase when an overlapping, shorter one has finished.
+            var continuing = ActiveVoice(overlapping, time, null);
+            if (continuing != null) return continuing;
+            // Bridge short gaps on screen without extending the actual replay interval.
+            return next != null && next.At - lead.Until < .35 ? lead : null;
+        }
+
+        private static Line ActiveVoice(Line[] voices, double time, Line except)
+        {
+            if (voices == null) return null;
+            foreach (var voice in voices)
+                if (voice != except && voice.At <= time && time < voice.Until)
+                    return voice;
+            return null;
+        }
+
+        internal Line SecondVoice(double time)
+        {
+            var background = ActiveVoice(backing, time, null);
+            if (background != null || overlapping == null) return background;
+            Line next;
+            return ActiveVoice(overlapping, time, CurrentAndNext(time, out next));
         }
 
         public string At(double time)

@@ -52,7 +52,7 @@ namespace StillLyrics
         private long nextCoverRead;
         private bool HasCover { get { return View.CoverColors && coverColor.HasValue; } }
         internal Color Ink { get { var lens = ActiveLens; return lens != null ? lens.Ink :
-            View.Compact || HasCover || PaletteAnimating ? CoverColors.Ink(BackColor) : Color.FromArgb(View.Foreground); } }
+            CoverColors.Ink(BackColor); } }
         private Playback track, recording;
         private Lyrics lyrics;
         private Edition edition;
@@ -110,6 +110,8 @@ namespace StillLyrics
             };
         }
 
+        partial void OnSettingsFailure(Exception error);
+
         private void Save()
         {
             try
@@ -118,6 +120,7 @@ namespace StillLyrics
             }
             catch (Exception ex)
             {
+                OnSettingsFailure(ex);
                 MessageBox.Show("设置本次已应用，保存失败。\n" + ex.Message, "定格词岛");
             }
         }
@@ -172,13 +175,17 @@ namespace StillLyrics
             ObserveSeek(latest);
             playbackClock.Observe(latest, clock.ElapsedMilliseconds);
             track = latest;
-            if (!latest.SameRecording(recording))
+            // The visible bar omits the album. Retry an unresolved song once when Windows supplies it.
+            if (!latest.SameRecording(recording) || (string.IsNullOrEmpty(recording.SpotifyId) && !string.IsNullOrEmpty(latest.SpotifyId)) ||
+                (edition == null && string.IsNullOrWhiteSpace(recording.Album) && !string.IsNullOrWhiteSpace(latest.Album)))
             {
+                InvalidateSongMenu();
                 recording = latest;
                 choice = library.Choice(latest, false);
+                UpdateExclusions();
                 lastResult = null;
                 spotifyState = "等待读取";
-                ResetCover((View.Compact || View.Glass) && View.CoverColors);
+                ResetCover(View.CoverColors);
                 coordinator.Cancel();
                 ClearLive();
                 nextProbe = 0;
@@ -195,6 +202,7 @@ namespace StillLyrics
 
         private void SetIdle()
         {
+            InvalidateSongMenu();
             ObserveSeek(null);
             ClearLive();
             if (recording != null) ResetCover();
@@ -213,6 +221,7 @@ namespace StillLyrics
 
         private void ResetCover(bool holdPalette = false)
         {
+            if (pressedCover != null) Capture = false;
             if (coverLookup != null) { coverLookup.Cancel(); coverLookup = null; }
             nextCoverRead = 0;
             if (coverImage != null) { coverImage.Dispose(); coverImage = null; }
@@ -267,13 +276,31 @@ namespace StillLyrics
             liveLine = liveNext = null;
         }
 
+        private bool PreferTimed { get { return View.Karaoke && View.PreferWords; } }
+        private bool BackgroundTimed { get { return track != null && track.PlayerMinimized && lyrics != null; } }
+        private bool UsingLive { get { return liveLine != null && !BackgroundTimed && !(PreferTimed && lyrics != null && lyrics.HasWords); } }
+
+        // Keep damaged pins on disk for recovery, but never let them block other sources.
+        private bool HasPinnedLyrics
+        {
+            get { return recording != null && choice != null && Catalog.Allowed(recording, choice.Pinned) && choice.Pinned.Decode().Count > 0; }
+        }
+
         private void CheckLyricsSource()
         {
-            if (choice != null && choice.Pinned != null) return;
+            if (HasPinnedLyrics) return;
             long now = clock.ElapsedMilliseconds;
             if (liveLine != null && now - lastLiveRead > 3500) liveLine = liveNext = null;
-            if (!probingSpotify && now >= nextProbe) ProbeSpotify(recording, track);
-            if (liveLine == null && now >= fallbackAfter) LoadTrack(false);
+            if (BackgroundTimed)
+            {
+                // A hidden Spotify window can keep the same active line even across a track change.
+                ClearLive();
+                spotifyState = "后台使用同步歌词";
+                nextProbe = 0;
+            }
+            else if (!probingSpotify && now >= nextProbe) ProbeSpotify(recording, track);
+            // The live panel only exposes a verse. Finish collecting a timed copy even while it is visible.
+            if (!coordinator.Busy && now >= fallbackAfter) LoadTrack(false);
         }
 
         private async void ProbeSpotify(Playback item, Playback latest)
@@ -282,7 +309,7 @@ namespace StillLyrics
             try
             {
                 var verse = await Task.Run(() => spotifyLyrics.Read(latest));
-                if (closed || recording != item || (choice != null && choice.Pinned != null)) return;
+                if (closed || recording != item || HasPinnedLyrics || BackgroundTimed) return;
                 long now = clock.ElapsedMilliseconds;
                 double position = playbackClock.Position(now);
                 bool changed = verse != null && (liveVerse == null || liveVerse.Index != verse.Index || liveVerse.Text != verse.Text);
@@ -290,7 +317,6 @@ namespace StillLyrics
                 if (verse != null && Math.Abs(position - livePosition) < 20)
                 {
                     spotifyState = "实时同步中";
-                    if (coordinator.Busy) { coordinator.Cancel(); fallbackAfter = now; }
                     if (changed || liveLine == null)
                     {
                         liveLine = liveNext != null && liveVerse.Index + 1 == verse.Index && liveNext.Text == verse.Text
@@ -311,7 +337,7 @@ namespace StillLyrics
             }
             catch (Exception)
             {
-                if (!closed && recording == item && (choice == null || choice.Pinned == null))
+                if (!closed && recording == item && !HasPinnedLyrics)
                 {
                     ClearLive();
                     spotifyState = "读取失败";
@@ -321,27 +347,37 @@ namespace StillLyrics
             finally { probingSpotify = false; if (!closed) UpdateText(); }
         }
 
-        private async void LoadTrack(bool refresh, bool localOnly = false)
+        private async void LoadTrack(bool refresh, bool localOnly = false, bool supplement = false)
         {
             coordinator.Cancel();
             if (recording == null)
                 return;
-            if (choice != null && choice.Pinned != null)
+            if (HasPinnedLyrics)
             {
                 Use(choice.Pinned);
                 return;
             }
-            if (liveLine != null) return;
             if (refresh) retrySeconds = 0;
 
+            // A disk hit from before TTML support must stay visible while checking its recording ID.
+            if (!localOnly && !refresh && lastResult != null && lastResult.NeedsWordLookup && edition == lastResult.Items[0])
+            {
+                fallbackAfter = long.MaxValue;
+                if (View.Karaoke) await coordinator.UpgradeCachedWords(recording, lastResult, View.Translation, ApplyResult);
+                return;
+            }
+            var keep = supplement ? edition : null;
             if (!localOnly)
             {
                 fallbackAfter = long.MaxValue;
-                lastResult = null;
-                message = "正在匹配歌词";
-                Use(null);
+                if (keep == null)
+                {
+                    lastResult = null;
+                    message = "正在匹配歌词";
+                    Use(null);
+                }
             }
-            await coordinator.Load(recording, refresh, localOnly, View.Karaoke, View.Translation, Use, ApplyResult);
+            await coordinator.Load(recording, refresh, localOnly, View.Karaoke, View.Translation, ApplyBest, ApplyResult, keep);
         }
 
         private void ApplyResult(CatalogResult found)
@@ -349,14 +385,25 @@ namespace StillLyrics
             fallbackAfter = long.MaxValue;
             lastResult = found;
             retrySeconds = found.NextRetrySeconds(retrySeconds);
-            if (retrySeconds > 0) fallbackAfter = clock.ElapsedMilliseconds + retrySeconds * 1000;
+            if (retrySeconds > 0) fallbackAfter = clock.ElapsedMilliseconds + retrySeconds * 1000L;
+            else if (View.Karaoke && found.NeedsWordLookup) fallbackAfter = clock.ElapsedMilliseconds + 900;
             message = found.Instrumental ? "纯音乐" : retrySeconds > 0 ? "词库暂不可用 · 将自动重试" : "已识别 · 未匹配同步歌词";
-            var best = found.Items.FirstOrDefault();
-            if (best != null && best != edition && lyrics != null && track != null && track.Playing)
+            ApplyBest(found.Items.FirstOrDefault());
+        }
+
+        private void ApplyBest(Edition best)
+        {
+            if (best != null && IsExcluded(best)) return;
+            if (best != null && best != edition && !UsingLive && lyrics != null && track != null && track.Playing)
             {
                 Line next;
-                var current = lyrics.CurrentAndNext(LyricPosition(), out next);
-                if (current != null && next != null && next.At - LyricPosition() <= 8)
+                double now = LyricPosition();
+                var current = lyrics.CurrentAndNext(now, out next);
+                // Adding timing to the exact text already on screen is safe mid-phrase.
+                // A different sentence waits for a nearby boundary to avoid a visible correction.
+                bool sameWords = current != null && !lyrics.HasWords && best.Decode().HasWords &&
+                    current.Text == best.Decode().At(now);
+                if (!sameWords && current != null && next != null && next.At - now <= 8)
                 {
                     pendingEdition = best;
                     upgradeAfter = current;
@@ -373,14 +420,14 @@ namespace StillLyrics
 
         internal string[] DiagnosticsSnapshot()
         {
-            bool pinned = choice != null && choice.Pinned != null;
+            bool pinned = HasPinnedLyrics;
             string state = coordinator.Busy && coordinator.Origin == "在线查询" ? "查询中" : "未查询";
             if (coordinator.Origin == "内存缓存" && lastResult != null) state = "使用内存缓存";
             if (coordinator.Origin == "磁盘缓存" && lastResult != null) state = "使用磁盘缓存";
             var report = coordinator.Origin == "在线查询" ? lastResult : null;
-            string active = liveLine != null ? "Spotify 实时歌词" : edition == null ? message :
+            string active = UsingLive ? "Spotify 实时歌词" : edition == null ? message :
                 edition.Source + " · " + (pinned ? "已记住" : coordinator.Origin);
-            string retry = !pinned && liveLine == null && retrySeconds > 0 && fallbackAfter != long.MaxValue
+            string retry = !pinned && retrySeconds > 0 && fallbackAfter != long.MaxValue
                 ? Math.Max(0, (fallbackAfter - clock.ElapsedMilliseconds + 999) / 1000) + " 秒后" : "无";
             var display = Screen.FromControl(this).DeviceName;
             using (var monitor = new DisplayFrameClock())
@@ -395,9 +442,9 @@ namespace StillLyrics
                 active, pinned ? "使用已记住版本" : spotifyState ?? "等待读取",
                 report == null ? state : report.NeteaseStatus ?? "未查询",
                 report == null ? state : report.LrStatus ?? "未查询",
-                report == null ? state : report.WordStatus ?? "未查询",
+                lastResult != null && lastResult.WordStatus != null ? lastResult.WordStatus : state,
                 retry, display, GlassStatus(),
-                library.RecoveryStatus
+                choice != null && choice.Pinned != null && !pinned && !IsExcluded(choice.Pinned) ? library.RecoveryStatus + " · 已跳过无效的固定歌词" : library.RecoveryStatus
             };
         }
 
@@ -412,8 +459,19 @@ namespace StillLyrics
             bool translation = false;
             if (track != null)
             {
+                // A live line can arrive between a catalog preview and the next timed phrase.
+                // It must not keep a queued word upgrade waiting indefinitely.
+                if (pendingEdition != null && lyrics != null &&
+                    (!track.Playing || lyrics.CurrentAndNext(LyricPosition(), out next) != upgradeAfter))
+                {
+                    edition = pendingEdition;
+                    lyrics = edition.Decode();
+                    pendingEdition = null;
+                    upgradeAfter = null;
+                    next = null;
+                }
                 info = (track.Playing ? "" : "已暂停  ·  ") + track.Artist + "   /   " + track.Title;
-                if (liveLine == null && edition != null && edition.Duration > 0 && Math.Abs(edition.Duration - track.Duration) > 2)
+                if (!UsingLive && edition != null && edition.Duration > 0 && Math.Abs(edition.Duration - track.Duration) > 2)
                     info += "   ·   近似版本";
                 if (View.InfoOnly)
                 {
@@ -421,7 +479,7 @@ namespace StillLyrics
                     line = track.Title;
                     sub = track.Artist;
                 }
-                else if (liveLine != null)
+                else if (UsingLive)
                 {
                     position = playbackClock.Position(clock.ElapsedMilliseconds);
                     current = liveLine;
@@ -434,14 +492,9 @@ namespace StillLyrics
                 {
                     position = LyricPosition();
                     current = lyrics.CurrentAndNext(position, out next);
-                    if (pendingEdition != null && (current != upgradeAfter || !track.Playing))
-                    {
-                        edition = pendingEdition;
-                        lyrics = edition.Decode();
-                        pendingEdition = null;
-                        upgradeAfter = null;
-                        current = lyrics.CurrentAndNext(position, out next);
-                    }
+#if COMPACT_PREVIEW
+                    if (current == null) current = lyrics.SecondVoice(position);
+#endif
                     line = current == null || current.Text.Length == 0 ? "♪" : current.Text;
                     if (current != null && View.Karaoke)
                         highlight = current.Highlight(position);
@@ -461,13 +514,24 @@ namespace StillLyrics
                 translation = false;
             }
             bool hadOutgoingLine = lineTransition.Outgoing != null;
+#if COMPACT_PREVIEW
+            bool secondaryChanged = UpdateSecondary(current, position);
+            if (secondVoice != null)
+            {
+                translation = false;
+                sub = secondVoice.Text;
+            }
+#endif
             lineTransition.Observe(current, next, position, clock.ElapsedMilliseconds,
                 Visible && track != null && track.Playing && View.AnimateLines && animationsAllowed &&
-                !View.InfoOnly && (View.Compact || View.TwoLines || translation), translation, sub, highlight);
+                !View.InfoOnly, translation, sub, highlight);
             bool pageChanged = UpdateLyricLayout(current, next, position);
             UpdateAnimationClock();
             bool timedWords = View.Karaoke && current != null && current.Words.Count > 0;
             bool modeChanged = previewTranslation != translation || compactWordTiming != timedWords;
+#if COMPACT_PREVIEW
+            modeChanged |= secondaryChanged;
+#endif
             compactWordTiming = timedWords;
             previewTranslation = translation;
             if (!pageChanged && !modeChanged && hadOutgoingLine == (lineTransition.Outgoing != null) && line == lastLine && info == lastInfo && sub == lastSecondary && highlight == lit)
@@ -577,6 +641,7 @@ namespace StillLyrics
             base.OnPaint(e);
             SyncEdge();
             var g = e.Graphics;
+            if (slidePixels != 0) g.TranslateTransform(0, -slidePixels);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             if (notice.Active && !noticeExitStart.HasValue)
@@ -584,94 +649,13 @@ namespace StillLyrics
                 PaintNotice(g, NoticeAnimationAge());
                 return;
             }
-            if (View.Compact)
-            {
-                PaintCompact(g);
-                PaintProgress(g);
-                if (noticeExitStart.HasValue) PaintNotice(g, exitCardAge);
-                return;
-            }
-            using (var accent = new SolidBrush(HasCover ? Ink : Color.FromArgb(View.Accent)))
-            using (var fg = new SolidBrush(Ink))
-            using (var format = (StringFormat)StringFormat.GenericDefault.Clone())
-            {
-                format.Trimming = StringTrimming.EllipsisCharacter;
-                format.FormatFlags = StringFormatFlags.NoWrap;
-                format.LineAlignment = StringAlignment.Center;
-                var column = TextColumn;
-                format.Alignment = View.CenterText ? StringAlignment.Center : StringAlignment.Near;
-                var header = new RectangleF(column.Left, Px(4), column.Width, Px(25));
-                if (!View.CenterText)
-                {
-                    g.FillEllipse(accent, column.Left + Px(2), Px(14), Px(6), Px(6));
-                    header.X += Px(14);
-                    header.Width -= Px(14);
-                }
-                g.DrawString(lastInfo ?? "定格词岛", captionFont, fg, header, format);
-                if (View.ShowCover && coverImage != null)
-                    g.DrawImage(coverImage, CoverBounds);
-                bool two = View.InfoOnly || View.TwoLines || previewTranslation || (View.Translation && liveLine == null && lyrics != null && lyrics.HasTranslation);
-                int secondaryHeight = Math.Max(Px(24), lyricFont.Height + Px(2));
-                var box = new RectangleF(column.Left, Px(28), column.Width, column.Height - Px(28) - (two ? secondaryHeight : 0));
-                string text = lastLine ?? message;
-                if (!two && lyricLayout == null)
-                    format.FormatFlags &= ~StringFormatFlags.NoWrap;
-                var second = new RectangleF(column.Left, column.Bottom - secondaryHeight, column.Width, secondaryHeight);
-                var clip = g.Save();
-                g.SetClip(new RectangleF(column.Left, box.Top, column.Width, column.Height - box.Top), CombineMode.Intersect);
-                PaintRows(g, format, box, second, text, two, clock.Elapsed.TotalMilliseconds);
-                g.Restore(clip);
-            }
+            PaintCompact(g);
             PaintProgress(g);
+            if (View.ShowTransport && !compactControlsOpen)
+                PaintCollapsedTransport(g);
             if (noticeExitStart.HasValue) PaintNotice(g, exitCardAge);
-        }
-
-        private void PaintRows(Graphics g, StringFormat format, RectangleF main, RectangleF second, string text, bool two, double now)
-        {
-            float p = animationsAllowed && lineTransition.Outgoing != null ? lineTransition.Progress(now) : 1f;
-            float step = second.Y + second.Height / 2 - main.Y - main.Height / 2;
-            float secondaryAlpha = HasCover ? 1f : 0.76f;
-            bool promote = lineTransition.PromotePreview;
-            if (p < 1 && lineTransition.Outgoing != null)
-            {
-                var old = main;
-                old.Y -= (promote ? step : Px(8)) * p;
-                DrawLyricPage(g, format, old, outgoingLayout, outgoingRow, lineTransition.Outgoing.Text, 1 - p, false, lineTransition.OldHighlight);
-                if (!promote)
-                {
-                    var oldSub = second;
-                    oldSub.Y -= Px(8) * p;
-                    DrawRow(g, format, oldSub, lineTransition.OldSecondary, captionFont, secondaryAlpha * (1 - p), 0);
-                }
-                main.Y += (promote ? step : Px(8)) * (1 - p);
-                second.Y += (promote ? step : Px(8)) * (1 - p);
-            }
-            DrawCurrentPage(g, format, main, text, promote ? secondaryAlpha + (1f - secondaryAlpha) * p : p, false);
-            if (two)
-                DrawRow(g, format, second, lastSecondary, previewTranslation || View.InfoOnly ? captionFont : lyricFont, secondaryAlpha * p, 0);
-        }
-
-        private void DrawRow(Graphics g, StringFormat format, RectangleF box, string text, Font font, float alpha, int highlight)
-        {
-            if (string.IsNullOrEmpty(text) || alpha <= 0) return;
-            int opacity = (int)Math.Round(255 * alpha);
-            using (var brush = new SolidBrush(Color.FromArgb(opacity, Ink)))
-                g.DrawString(text, font, brush, box, format);
-            if (highlight <= 0) return;
-            format.SetMeasurableCharacterRanges(new[] { new CharacterRange(0, Math.Min(highlight, text.Length)) });
-            using (var range = g.MeasureCharacterRanges(text, font, box, format)[0])
-            using (var brush = new SolidBrush(Color.FromArgb(opacity, HasCover ? Ink : Color.FromArgb(View.Accent))))
-            {
-                var state = g.Save();
-                g.SetClip(range, CombineMode.Intersect);
-                if (HasCover)
-                {
-                    using (var underlined = new Font(font, font.Style | FontStyle.Underline))
-                        g.DrawString(text, underlined, brush, box, format);
-                }
-                else g.DrawString(text, font, brush, box, format);
-                g.Restore(state);
-            }
+            if (slidePixels != 0) g.TranslateTransform(0, slidePixels);
+            PaintTopShade(g, ClientRectangle, excludeButtons: true);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -683,6 +667,12 @@ namespace StillLyrics
                 {
                     if (openingWeChat || !OverNotice(e.Location)) return;
                     noticePressed = true;
+                    Capture = true;
+                    return;
+                }
+                if (OverCover(e.Location) && shiftHeld())
+                {
+                    pressedCover = coverImage;
                     Capture = true;
                     return;
                 }
@@ -703,23 +693,40 @@ namespace StillLyrics
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (!Capture) { noticePressed = false; CancelScrub(); }
+            if (Capture) return;
+            noticePressed = false;
+            pressedCover = null;
+            CancelScrub();
+            if (dragging)
+            {
+                // Alt+Tab and other capture transfers can swallow the eventual mouse-up.
+                dragging = moving = false;
+                if (!closed && !Disposing) ApplyAppearance(true);
+            }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             if (scrubTrack != null) { PreviewSeek(e.X); return; }
-            if (!notice.Active) Cursor = OverScale(e.Location) && CanUsePlaybackControls ? Cursors.Hand : Cursors.Default;
+            if (!notice.Active) UpdatePlaybackCursor(e.Location);
             if (dragging)
                 Location = new Point(Cursor.Position.X - dragOffset.X, Cursor.Position.Y - dragOffset.Y);
-            else if (Visible && View.HoverHide)
+            else if (Visible && (View.HoverHide || (View.ShowTransport && transport.Bounds.Contains(e.Location))))
                 RefreshVisibility(hoverPointer());
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (pressedCover != null && e.Button == MouseButtons.Left)
+            {
+                bool open = Capture && pressedCover == coverImage && shiftHeld() && OverCover(e.Location);
+                pressedCover = null;
+                Capture = false;
+                if (open) OpenSpotify();
+                return;
+            }
             if (scrubTrack != null && e.Button == MouseButtons.Left)
             {
                 PreviewSeek(e.X);
@@ -748,6 +755,13 @@ namespace StillLyrics
 
         protected override void Dispose(bool disposing)
         {
+            // Dispose can run without FormClosed when a window has not been shown.
+            if (disposing && coordinator != null) coordinator.Cancel();
+#if COMPACT_PREVIEW
+            if (disposing) ReleasePreview();
+#else
+            if (disposing && stationaryRegion != null) { stationaryRegion.Dispose(); stationaryRegion = null; }
+#endif
             if (disposing) ReleaseEdge();
             base.Dispose(disposing);
         }
@@ -755,6 +769,8 @@ namespace StillLyrics
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             closed = true;
+            CancelRehearsal();
+            if (pendingSeek != null) EndSeek(null);
             if (diagnostics != null) diagnostics.Dispose();
             animationGeneration++;
             if (glassSampler != null) { glassSampler.Dispose(); glassSampler = null; }
@@ -764,7 +780,6 @@ namespace StillLyrics
             if (coverImage != null) { coverImage.Dispose(); coverImage = null; }
             transportTip.Dispose();
             compactLogoTimer.Dispose();
-            ClearGlass();
             if (glassOutline != null) { glassOutline.Dispose(); glassOutline = null; }
             timer.Stop();
             coordinator.Cancel();

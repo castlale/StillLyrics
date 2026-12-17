@@ -22,6 +22,7 @@ namespace StillLyrics
         internal string Source { get; private set; }
         internal bool Expanded { get; private set; }
         private Task<Playback> pendingBarRead;
+        private long barReadStarted;
         private readonly SessionFallback fallback = new SessionFallback();
 
         [DllImport("user32.dll")]
@@ -49,13 +50,30 @@ namespace StillLyrics
         // Read() is serialized by the island. Keep at most one outstanding UI query.
         private Playback ReadBar()
         {
-            if (pendingBarRead != null && !pendingBarRead.IsCompleted) return null;
-            pendingBarRead = Task.Run(() =>
+            return PollBar(() => Task.Run(() => desktop.Read()), clock.ElapsedMilliseconds, 550);
+        }
+
+        internal Playback PollBar(Func<Task<Playback>> start, long now, int waitMilliseconds)
+        {
+            try
             {
-                try { return desktop.Read(); }
-                catch (InvalidOperationException) { return null; }
-            });
-            return pendingBarRead.Wait(550) ? pendingBarRead.Result : null;
+                if (pendingBarRead != null)
+                {
+                    var previous = pendingBarRead;
+                    if (!previous.IsCompleted) return null;
+                    pendingBarRead = null;
+                    // Allow a delayed reply through the next background cross-check.
+                    // Bound age from dispatch so a long UIA stall can't resurrect an old song.
+                    var reply = previous.Result;
+                    if (reply != null && now - barReadStarted <= 4000) return reply;
+                }
+                barReadStarted = now;
+                var query = start();
+                if (query.Wait(waitMilliseconds)) return query.Result;
+                pendingBarRead = query;
+                return null;
+            }
+            catch (AggregateException) { return null; }
         }
 
         internal async Task<Playback> Read()
@@ -80,16 +98,22 @@ namespace StillLyrics
                     Math.Abs(lastDesktop.Duration - system.Duration) <= 2 &&
                     (lastDesktop.LeadArtist == system.Artist || lastDesktop.Artist == system.Artist))
                 {
+                    // The media session has no track ID. Never infer one from an older title match.
                     system.Artist = lastDesktop.Artist;
                     system.LeadArtist = lastDesktop.LeadArtist;
                 }
                 var resolved = fallback.Resolve(system, clock.ElapsedMilliseconds, ReadBar);
+                resolved.PlayerMinimized = !expanded;
                 Source = resolved == system ? "Windows 媒体会话" : "播放栏交叉校正";
                 return resolved;
             }
             fallback.Reset();
             var bar = expanded ? null : ReadBar();
-            if (bar != null) Source = "Spotify 后台播放栏";
+            if (bar != null)
+            {
+                bar.PlayerMinimized = true;
+                Source = "Spotify 后台播放栏";
+            }
             return bar;
         }
 
@@ -115,6 +139,34 @@ namespace StillLyrics
             return SpotifyBar.SetPlaying(play);
         }
 
+        // A delayed automatic pause must never fall through to an unverified desktop button.
+        internal static async Task<bool> PauseIfCurrent(Playback expected, double end, DateTimeOffset requested,
+            CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var manager = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), token).ConfigureAwait(false);
+            var session = SpotifySession(manager);
+            if (session == null) return false;
+            var media = await WindowsOperation.Complete(session.TryGetMediaPropertiesAsync(), token).ConfigureAwait(false);
+            var timeline = session.GetTimelineProperties();
+            if (timeline == null || media == null || session.GetPlaybackInfo().PlaybackStatus !=
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing ||
+                !MatchesMedia(expected, media.Title, media.Artist, timeline.EndTime.TotalSeconds) ||
+                !expected.CompatibleAlbum(media.AlbumTitle)) return false;
+            if (!CanPauseAtEnd(end, timeline.EndTime.TotalSeconds, timeline.Position.TotalSeconds,
+                timeline.LastUpdatedTime, requested, DateTimeOffset.UtcNow)) return false;
+            token.ThrowIfCancellationRequested();
+            return await WindowsOperation.Complete(session.TryPauseAsync(), token).ConfigureAwait(false);
+        }
+
+        internal static bool CanPauseAtEnd(double end, double duration, double position,
+            DateTimeOffset updated, DateTimeOffset requested, DateTimeOffset now)
+        {
+            if (updated < requested || updated > now || end >= duration - .5) return false;
+            double projected = position + (now - updated).TotalSeconds;
+            return projected >= end - .15 && projected <= end + .75;
+        }
+
         internal static async Task<bool> Skip(bool forward)
         {
             using (var timeout = new CancellationTokenSource(2500))
@@ -126,7 +178,7 @@ namespace StillLyrics
             }
         }
 
-        internal static async Task<bool> SeekSession(Playback track, int seconds)
+        internal static async Task<bool> SeekSession(Playback track, int seconds, CancellationToken token)
         {
             try
             {
@@ -140,6 +192,7 @@ namespace StillLyrics
                         var media = await WindowsOperation.Complete(session.TryGetMediaPropertiesAsync(), ct).ConfigureAwait(false);
                         var timeline = session.GetTimelineProperties();
                         if (MatchesMedia(track, media.Title, media.Artist, timeline.EndTime.TotalSeconds) &&
+                            !token.IsCancellationRequested &&
                             await WindowsOperation.Complete(session.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(seconds).Ticks), ct).ConfigureAwait(false))
                             return true;
                     }
@@ -149,12 +202,16 @@ namespace StillLyrics
             return false;
         }
 
-        private static bool MatchesMedia(Playback track, string title, string artist, double duration)
+        internal static bool MatchesMedia(Playback track, string title, string artist, double duration)
         {
-            var artists = Regex.Split((artist ?? "").Trim(), @"\s*[;、，]\s*|,\s+");
+            const string separators = @"\s*[;、，]\s*|,\s+";
+            var artists = Regex.Split((artist ?? "").Trim(), separators);
+            var expected = Regex.Split((track.Artist ?? "").Trim(), separators);
+            // A shared guest is insufficient proof that this is the session we can seek.
+            bool leadOnly = artists.Length == 1 || expected.Length == 1;
             return string.Equals(track.Title.Trim(), (title ?? "").Trim(), StringComparison.OrdinalIgnoreCase) &&
-                (artists.Contains(track.LeadArtist, StringComparer.OrdinalIgnoreCase) ||
-                 string.Equals(artist, track.Artist, StringComparison.OrdinalIgnoreCase)) &&
+                (artists.SequenceEqual(expected, StringComparer.OrdinalIgnoreCase) ||
+                 (leadOnly && string.Equals(artists[0], track.LeadArtist, StringComparison.OrdinalIgnoreCase))) &&
                 (duration <= 0 || Math.Abs(duration - track.Duration) <= 2);
         }
 
@@ -234,7 +291,7 @@ namespace StillLyrics
                     return new Playback { Title = media.Title.Trim(), Artist = string.Join("、",artists), Album = media.AlbumTitle,
                         TimelineUpdated = timeline.LastUpdatedTime,
                         LeadArtist = artists[0], Duration = (int)Math.Round(timeline.EndTime.TotalSeconds),
-                        Position = (int)Math.Min(timeline.EndTime.TotalSeconds,Math.Max(0,position)), Playing = playing };
+                        Position = Math.Min(timeline.EndTime.TotalSeconds,Math.Max(0,position)), Playing = playing };
                 }
             }
             catch (Exception)

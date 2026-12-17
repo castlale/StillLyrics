@@ -12,7 +12,7 @@ namespace StillLyrics
         private double? noticeExitStart;
         private double exitCardAge;
         private Font noticeFont, noticeSenderFont;
-        private float NoticeBadgeCenter { get { return Px(View.Compact ? 40 : 48); } }
+        private float NoticeBadgeCenter { get { return Px(40); } }
 
         private void BeginNoticeExit()
         {
@@ -111,14 +111,14 @@ namespace StillLyrics
             }
             g.Restore(badge);
 
-            float arrowX = Width - Px(View.Compact ? 32 : 34);
+            float arrowX = Width - Px(32);
             using (var arrow = new Pen(ink, 2 * unit))
             {
                 g.DrawLine(arrow, arrowX - 9 * unit, center, arrowX + 6 * unit, center);
                 g.DrawLine(arrow, arrowX, center - 6 * unit, arrowX + 6 * unit, center);
                 g.DrawLine(arrow, arrowX, center + 6 * unit, arrowX + 6 * unit, center);
             }
-            float left = Px(View.Compact ? 60 : 90);
+            float left = Px(60);
             var textArea = new RectangleF(left, 0, Math.Max(1, arrowX - Px(16) - left), Height);
             DrawNoticeText(g, textArea, ink);
             g.Restore(state);
@@ -134,29 +134,19 @@ namespace StillLyrics
                 if (notice.Sender != null)
                 {
                     var sender = body;
-                    if (View.Compact)
-                    {
-                        // Reserve most of the row for the message even for a long group name.
-                        float ideal = (float)Math.Ceiling(g.MeasureString(notice.Sender, noticeSenderFont).Width);
-                        sender.Width = Math.Min(ideal, body.Width * .32f);
-                        float gap = Px(12);
-                        float separator = sender.Right + gap / 2;
-                        float half = Px(5);
-                        using (var divider = new Pen(Color.FromArgb(110, ink), Math.Max(1, Px(1))))
-                            g.DrawLine(divider, separator, Height / 2f - half, separator, Height / 2f + half);
-                        body.X += sender.Width + gap;
-                        body.Width = Math.Max(1, body.Width - sender.Width - gap);
-                    }
-                    else
-                    {
-                        sender.Height = (float)Math.Ceiling(noticeSenderFont.GetHeight(g)) + Px(2);
-                        body.Height = (float)Math.Ceiling(noticeFont.GetHeight(g)) + Px(3);
-                        sender.Y = (Height - sender.Height - Px(3) - body.Height) / 2;
-                        body.Y = sender.Bottom + Px(3);
-                    }
+                    // Reserve most of the row for the message even for a long group name.
+                    float ideal = (float)Math.Ceiling(g.MeasureString(notice.Sender, noticeSenderFont).Width);
+                    sender.Width = Math.Min(ideal, body.Width * .32f);
+                    float gap = Px(12);
+                    float separator = sender.Right + gap / 2;
+                    float half = Px(5);
+                    using (var divider = new Pen(Color.FromArgb(110, ink), Math.Max(1, Px(1))))
+                        g.DrawLine(divider, separator, Height / 2f - half, separator, Height / 2f + half);
+                    body.X += sender.Width + gap;
+                    body.Width = Math.Max(1, body.Width - sender.Width - gap);
                     g.DrawString(notice.Sender, noticeSenderFont, brush, sender, format);
                 }
-                else if (View.Compact)
+                else
                     format.Alignment = StringAlignment.Center;
                 g.DrawString(notice.Body, noticeFont, brush, body, format);
             }

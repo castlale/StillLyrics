@@ -26,7 +26,6 @@ namespace StillLyrics
         private int refraction = -1, lastTransmission = -1;
         private readonly Rectangle textArea;
         private int dark, light;
-        internal bool OutlineInk { get; private set; }
         internal Color Ink { get; private set; }
         internal Color WorstTextBackground { get; private set; }
         internal int Revision { get; private set; }
@@ -187,12 +186,36 @@ namespace StillLyrics
                 var brightest = Color.FromArgb(Blend(light, tint, weight) | unchecked((int)0xff000000));
                 double blackRatio = (CoverColors.Luminance(darkest) + .05) / .05;
                 double whiteRatio = 1.05 / (CoverColors.Luminance(brightest) + .05);
-                if (Ink.IsEmpty || Math.Min(blackRatio, whiteRatio) < 4.5)
+                // The transmission slider can undo the original cover tint. Keep the
+                // current ink on mixed backgrounds and correct the glass instead.
+                if (Ink.IsEmpty || ((Ink == Color.Black ? blackRatio : whiteRatio) < 4.5 &&
+                    Math.Max(blackRatio, whiteRatio) >= 4.5))
                     Ink = blackRatio >= whiteRatio ? Color.Black : Color.White;
-                OutlineInk = Math.Max(blackRatio, whiteRatio) < 4.5;
-                WorstTextBackground = Ink == Color.Black ? darkest : brightest;
+                bool blackInk = Ink == Color.Black;
+                WorstTextBackground = blackInk ? darkest : brightest;
+                int target = blackInk ? 0xffffff : 0;
+                int correction = 0;
+                if ((blackInk ? blackRatio : whiteRatio) < 4.5)
+                {
+                    // Find the least 8-bit overlay that passes, using the same rounding as the pixels.
+                    int worst = WorstTextBackground.ToArgb(), low = 0, high = 256;
+                    while (high - low > 1)
+                    {
+                        int mid = (low + high) / 2;
+                        Color adjusted = Color.FromArgb(Blend(worst, target, mid) | unchecked((int)0xff000000));
+                        double level = CoverColors.Luminance(adjusted) + .05;
+                        if ((blackInk ? level / .05 : 1.05 / level) >= 4.5) high = mid;
+                        else low = mid;
+                    }
+                    correction = high;
+                    WorstTextBackground = Color.FromArgb(Blend(worst, target, correction) | unchecked((int)0xff000000));
+                }
                 for (int i = 0; i < pixels.Length; i++)
-                    pixels[i] = Blend(pixels[i], tint, weight) | unchecked((int)0xff000000);
+                {
+                    int color = Blend(pixels[i], tint, weight);
+                    if (correction != 0) color = Blend(color, target, correction);
+                    pixels[i] = color | unchecked((int)0xff000000);
+                }
             }
             finally { material.UnlockBits(data); }
             Revision++;

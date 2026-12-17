@@ -18,7 +18,7 @@ namespace StillLyrics
         private int sourceGeneration, shellMessage;
         private string listenerStatus = "等待检查授权";
         private IntPtr flashingWeChatWindow;
-        private bool noticePressed, openingWeChat, demoNotice;
+        private bool noticePressed, openingWeChat;
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegisterWindowMessage(string name);
@@ -71,9 +71,12 @@ namespace StillLyrics
                 return;
             }
             bool first = !notice.Active;
-            if (!notice.Show(clock.ElapsedMilliseconds, title, body, View.WeChatPreview, flash, noticeExitStart.HasValue)) return;
-            demoNotice = demo;
+            bool wasDemo = notice.IsDemo;
+            if (!notice.Show(clock.ElapsedMilliseconds, title, body, View.WeChatPreview, flash, noticeExitStart.HasValue, demo)) return;
+            // A press on the example must not open WeChat if a real alert arrives before mouse-up.
+            if (noticePressed && wasDemo != demo) { noticePressed = false; Capture = false; }
             CancelScrub();
+            if (pressedCover != null) Capture = false;
             noticeExitStart = null;
             if (first) { passMouse = false; UpdateStyles(); }
             Cursor = Cursors.Hand;
@@ -100,6 +103,7 @@ namespace StillLyrics
 
         private async void OpenWeChat()
         {
+            if (notice.IsDemo) { BeginNoticeExit(); return; }
             if (openingWeChat) return;
             openingWeChat = true;
             var target = flashingWeChatWindow;
@@ -130,7 +134,7 @@ namespace StillLyrics
             {
                 nextQuietCheck = now + 300;
                 if (!CanShowNotice()) ClearNotice();
-                else if (!demoNotice && !noticeExitStart.HasValue && WeChatWindow.IsOnDesktop()) BeginNoticeExit();
+                else if (!notice.IsDemo && !noticeExitStart.HasValue && WeChatWindow.IsOnDesktop()) BeginNoticeExit();
             }
             if (View.WeChatAlerts && View.WeChatSystemNotifications && !polling && now >= nextNotificationPoll)
                 PollNotifications();

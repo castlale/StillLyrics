@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace StillLyrics
@@ -9,13 +8,12 @@ namespace StillLyrics
     internal sealed partial class Island
     {
         private GraphicsPath glassOutline;
-        private Bitmap glass;
         private GlassFrameBuffer backdrop;
         private Rectangle sampledArea;
         private Rectangle sampledClient;
         private GlassFrameBuffer ActiveLens
         {
-            get { return View.Compact && View.Glass && !SystemInformation.HighContrast && backdrop != null && backdrop.Compact &&
+            get { return View.Glass && !SystemInformation.HighContrast && backdrop != null &&
                 sampledClient == Bounds ? backdrop : null; }
         }
         private double nextCapture;
@@ -37,11 +35,10 @@ namespace StillLyrics
         partial void OnGlassSample(bool changed);
         private bool FollowGlassMotion
         {
-            get { return Visible && View.Glass && !notice.Active && fadeDuration == 0 &&
+            get { return Visible && View.Glass && !notice.Active && !SlideMoving &&
                 !menu.Visible && (!dialogOpen || glassEditorOpen) && !SystemInformation.HighContrast &&
                 clock.ElapsedMilliseconds - lastBackdropChange < 650; }
         }
-        private const int TintAlpha = 168;
 
         private void ReleaseBackdrop()
         {
@@ -73,28 +70,35 @@ namespace StillLyrics
 
         internal void UpdateBackdrop(long now)
         {
-            if (closed || !Visible || !View.Glass || SystemInformation.HighContrast || !IsHandleCreated)
+            if (closed || !Visible || !View.Glass || SystemInformation.HighContrast || !IsHandleCreated || glassOutline == null)
             {
                 if (motionSource != null || backdrop != null) { ReleaseBackdrop(); Invalidate(true); }
                 return;
             }
             var client = RectangleToScreen(ClientRectangle);
             int band = Math.Max(5, Px(11));
-            var area = View.Compact ? Rectangle.Intersect(SystemInformation.VirtualScreen, Rectangle.Inflate(client, band, band)) : client;
-            if (menu.Visible || notice.Active || fadeTarget == 0 || (dialogOpen && !glassEditorOpen))
+            var area = Rectangle.Intersect(SystemInformation.VirtualScreen, Rectangle.Inflate(client, band, band));
+            if (menu.Visible || notice.Active || SlideHiding || (dialogOpen && !glassEditorOpen))
             {
                 if (glassSampler != null) glassSampler.Request(null, false);
                 lastBackdropChange = -1000;
                 return;
             }
+#if !COMPACT_PREVIEW
+            // Animate a single sheet of glass. Filtering a window while Windows is changing
+            // its region and layer style can capture the island itself and darken every frame.
+            if (SlideMoving && revealDeadline == 0 && ActiveLens != null) return;
+#endif
             if (area.Width < 2 || area.Height < 2) return; // Bilinear samples need two source pixels on each axis.
             if (now < nextCapture && ((sampledArea == area && sampledClient == client) || sampledArea.IsEmpty)) return;
             nextCapture = FollowGlassMotion || PaletteAnimating || glassEditorOpen ? 0 : clock.ElapsedMilliseconds + 140;
-            IntPtr edgeWindow = edge == null ? IntPtr.Zero : edge.Handle;
+            // The very first sample runs while the owner is fully transparent and the edge is
+            // hidden. Rebind both capture exclusions after Windows restores the owner's style.
+            IntPtr edgeWindow = revealDeadline == 0 && edge != null ? edge.Handle : IntPtr.Zero;
             if (motionSource == null || motionSource.Area != area || sampledClient != client || motionSource.Edge != edgeWindow)
             {
-                motionSource = new GlassScene(area, Handle, edgeWindow, client, Math.Max(3, Px(View.Compact ? 5 : 10)),
-                    band, View.Compact ? glassOutline : null, TextColumnAt(0));
+                motionSource = new GlassScene(area, Handle, edgeWindow, client, Math.Max(3, Px(5)),
+                    band, glassOutline, TextColumnAt(0));
             }
             motionSource.Cover = BackColor.ToArgb();
             motionSource.Refraction = View.GlassRefraction;
@@ -112,8 +116,9 @@ namespace StillLyrics
             {
                 ReleaseBackdrop();
                 nextCapture = clock.ElapsedMilliseconds + 5000;
-                revealDeadline = 0;
-                ApplyFadeOpacity();
+                FinishGlassWait();
+                ApplyVisibility();
+                UpdateAnimationClock();
                 Invalidate(true);
                 return frame;
             }
@@ -128,64 +133,46 @@ namespace StillLyrics
             {
                 // Paint the material into the transparent window before exposing any of its pixels.
                 Refresh();
-                long remaining = revealDeadline - clock.ElapsedMilliseconds;
-                revealDeadline = 0;
-                if (animationsAllowed)
-                {
-                    fadeLevel = fadeStart = 0;
-                    fadeStarted = clock.Elapsed.TotalMilliseconds;
-                    // A slow first capture already consumed part of the reveal budget.
-                    fadeDuration = (int)Math.Max(60, Math.Min(180, remaining - 50));
-                }
-                ApplyFadeOpacity();
+                FinishGlassWait();
+                ApplyVisibility();
                 UpdateAnimationClock();
             }
+#if !COMPACT_PREVIEW
+            else if (SpringActive) SyncEdge(true);
+#endif
             Invalidate(true);
             return retired;
         }
 
-        // Keep automatic black/white ink readable at normal opacity, including over a black or white window.
-        private Color FrostTint()
+        private void FinishGlassWait()
         {
-            if (!HasCover && !PaletteAnimating) return BackColor;
-            bool blackInk = Ink.ToArgb() == Color.Black.ToArgb();
-            int end = blackInk ? 255 : 0;
-            for (int step = 0; step < 16; step++)
-            {
-                int r = (BackColor.R * (16 - step) + end * step) / 16;
-                int g = (BackColor.G * (16 - step) + end * step) / 16;
-                int b = (BackColor.B * (16 - step) + end * step) / 16;
-                int under = blackInk ? 0 : 255 * (255 - TintAlpha);
-                var worst = Color.FromArgb((r * TintAlpha + under) / 255, (g * TintAlpha + under) / 255, (b * TintAlpha + under) / 255);
-                double l = CoverColors.Luminance(worst) + .05;
-                if ((blackInk ? l / .05 : 1.05 / l) >= 4.55) return Color.FromArgb(r, g, b);
-            }
-            return Color.FromArgb(end, end, end);
+            if (revealDeadline == 0) return;
+#if COMPACT_PREVIEW
+            long remaining = revealDeadline - clock.ElapsedMilliseconds;
+#endif
+            revealDeadline = 0;
+#if !COMPACT_PREVIEW
+            if (glassSampler != null && backdrop != null) glassSampler.Request(null, false);
+#endif
+            if (!animationsAllowed || SystemInformation.HighContrast || notice.Active || SlideHiding) return;
+#if COMPACT_PREVIEW
+            fadeLevel = fadeStart = 0;
+            fadeStarted = clock.Elapsed.TotalMilliseconds;
+            fadeDuration = (int)Math.Max(60, Math.Min(SlideDuration(0, 1), remaining - 50));
+#else
+            // The capture budget is independent of the return motion, even after a capture timeout.
+            spring.Reveal(clock.Elapsed.TotalMilliseconds);
+#endif
         }
-        private int reflectionX = -1;
+
         private Color paletteFrom, paletteTo;
         private double paletteStarted;
         internal bool PaletteAnimating { get; private set; }
 
-        private void ClearGlass()
-        {
-            if (glass != null) { glass.Dispose(); glass = null; }
-        }
-
-        private void UpdateReflection(int x)
-        {
-            if (View.Compact || !View.Glass || !animationsAllowed || SystemInformation.HighContrast) x = -1;
-            if (x >= 0) x = x / 4 * 4;
-            if (reflectionX == x) return;
-            reflectionX = x;
-            ClearGlass();
-            Invalidate(true);
-        }
-
         private void SetPalette(bool animate)
         {
-            Color target = HasCover ? coverColor.Value : View.Compact ? Color.Black : Color.FromArgb(View.Background);
-            if (animate && (View.Compact || View.Glass) && animationsAllowed && Visible && !SystemInformation.HighContrast &&
+            Color target = HasCover ? coverColor.Value : Color.Black;
+            if (animate && animationsAllowed && Visible && !SystemInformation.HighContrast &&
                 BackColor.ToArgb() != target.ToArgb())
             {
                 if (PaletteAnimating && paletteTo == target) return;
@@ -207,7 +194,7 @@ namespace StillLyrics
         {
             if (!PaletteAnimating) return;
             double t = Math.Max(0, Math.Min(1, elapsed / 350.0));
-            if (t >= 1 || !Visible || !animationsAllowed || SystemInformation.HighContrast || !(View.Compact || View.Glass))
+            if (t >= 1 || !Visible || !animationsAllowed || SystemInformation.HighContrast)
             {
                 PaletteAnimating = false;
                 BackColor = paletteTo;
@@ -222,34 +209,6 @@ namespace StillLyrics
             }
             if (motionSource != null) motionSource.Cover = BackColor.ToArgb();
             Invalidate(true);
-        }
-
-        private Bitmap RenderRim()
-        {
-            var rim = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(rim))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var bevel = new LinearGradientBrush(ClientRectangle, Color.Transparent, Color.Transparent, 90f))
-                {
-                    bevel.InterpolationColors = new ColorBlend {
-                        Positions = new[] { 0f, .23f, .60f, 1f },
-                        Colors = new[] { Color.FromArgb(65, Color.White), Color.Transparent, Color.Transparent, Color.FromArgb(48, Color.Black) }
-                    };
-                    using (var lip = new Pen(bevel, Math.Max(2, Px(8)))) g.DrawPath(lip, glassOutline);
-                }
-                float peak = reflectionX < 0 ? .13f : Math.Max(.035f, Math.Min(.30f, reflectionX / (float)Width));
-                using (var glint = new LinearGradientBrush(ClientRectangle, Color.Transparent, Color.Transparent, 0f))
-                {
-                    glint.InterpolationColors = new ColorBlend {
-                        Positions = new[] { 0f, peak, peak + .18f, .62f, .88f, 1f },
-                        Colors = new[] { Color.FromArgb(65, Color.White), Color.FromArgb(203, Color.White), Color.Transparent,
-                            Color.Transparent, Color.FromArgb(86, Color.Black), Color.FromArgb(38, Color.White) }
-                    };
-                    using (var edge = new Pen(glint, Math.Max(2, Px(3)))) g.DrawPath(edge, glassOutline);
-                }
-            }
-            return rim;
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -269,39 +228,12 @@ namespace StillLyrics
                     paintWindowStarted = now;
                 }
             }
-            if (View.Compact)
-            {
-                var lens = ActiveLens;
-                if (lens != null)
-                {
-                    e.Graphics.DrawImageUnscaled(lens.Surface, 0, 0);
-                }
-                return;
-            }
-            if (backdrop != null && !backdrop.Compact && sampledArea == RectangleToScreen(ClientRectangle))
-            {
-                var surface = backdrop.Surface;
-                var state = e.Graphics.Save();
-                using (var edges = new ImageAttributes())
-                using (var tint = new SolidBrush(Color.FromArgb(TintAlpha, FrostTint())))
-                {
-                    edges.SetWrapMode(WrapMode.TileFlipXY);
-                    e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
-                    e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-                    e.Graphics.DrawImage(surface, ClientRectangle, 0, 0, surface.Width, surface.Height, GraphicsUnit.Pixel, edges);
-                    e.Graphics.FillRectangle(tint, ClientRectangle);
-                }
-                e.Graphics.Restore(state);
-            }
-            var flank = Rectangle.FromLTRB(TextColumn.Right, 0, Width, Height);
-            if (flank.Width > 0)
-            {
-                Color tone = CoverColors.Luminance(Ink) > CoverColors.Luminance(BackColor) ? Color.Black : Color.White;
-                using (var wash = new LinearGradientBrush(flank, Color.FromArgb(0, tone), Color.FromArgb(23, tone), 0f))
-                    e.Graphics.FillRectangle(wash, flank);
-            }
-            if (glass == null) glass = RenderRim();
-            e.Graphics.DrawImageUnscaled(glass, 0, 0);
+            var lens = ActiveLens;
+#if COMPACT_PREVIEW
+            if (lens != null) e.Graphics.DrawImageUnscaled(lens.Surface, 0, -slidePixels);
+#else
+            if (lens != null) PaintSpringGlass(e.Graphics, lens);
+#endif
         }
     }
 }

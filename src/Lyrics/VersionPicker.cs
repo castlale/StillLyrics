@@ -50,18 +50,18 @@ namespace StillLyrics
                 panel.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
             var label = new Label
             {
-                Text = "查询曲名（可输入同一首歌的中文名或别名）",
+                Text = "输入曲名、别名，或粘贴 Spotify 曲目链接、URI 或 ID",
                 Dock = DockStyle.Fill
             };
             panel.Controls.Add(label, 0, 0);
             panel.SetColumnSpan(label, 2);
             query.Dock = DockStyle.Fill;
             query.Text = item.Title;
-            query.AccessibleName = "查询曲名或别名";
+            query.AccessibleName = label.Text;
             panel.Controls.Add(query, 0, 1);
             var find = new Button
             {
-                Text = "查两个词库",
+                Text = "查询歌词",
                 Dock = DockStyle.Fill
             };
             panel.Controls.Add(find, 1, 1);
@@ -140,12 +140,31 @@ namespace StillLyrics
                 return;
             }
 
+            var id = SpotifyTrackId.Parse(title);
+            if (id == null && (title.Contains("://") || title.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase)))
+            {
+                status.Text = "请粘贴完整的 Spotify 曲目链接或曲目 ID。";
+                return;
+            }
             var task = new CancellationTokenSource();
             search = task;
-            status.Text = "正在查询网易云与 LRCLIB…";
+            status.Text = id == null ? "正在查询歌词…" : "正在按 Spotify 曲目 ID 查询逐字歌词…";
             try
             {
-                var result = await Catalog.Find(item, title, true, words, translation, task.Token);
+                CatalogResult result;
+                if (id == null) result = await Catalog.Find(item, title, true, words, translation, task.Token);
+                else
+                {
+                    var direct = await Catalog.SpotifyWords(item, id, task.Token);
+                    if (task.IsCancellationRequested || IsDisposed) return;
+                    if (direct == null)
+                    {
+                        status.Text = "没有可用的逐字版本。请核对当前歌曲、排除记录，或改用曲名查询。";
+                        return;
+                    }
+                    result = new CatalogResult();
+                    result.Items.Add(direct);
+                }
                 if (task.IsCancellationRequested || IsDisposed)
                     return;
                 versions.Items.AddRange(result.Items.Select(x => (object)new Row { Entry = x }).ToArray());
@@ -159,7 +178,7 @@ namespace StillLyrics
             catch (Exception ex)
             {
                 if (!IsDisposed && !task.IsCancellationRequested)
-                    status.Text = ex.Message;
+                    status.Text = id == null ? ex.Message : "按曲目 ID 查询暂不可用，请稍后重试。";
             }
             finally
             {

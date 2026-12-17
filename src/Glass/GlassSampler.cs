@@ -83,14 +83,14 @@ namespace StillLyrics
                     Application.DoEvents();
                     watch.Restart();
                     var lens = renderer.Lens;
-                    int revision = lens == null ? 0 : lens.Revision;
-                    if (lens != null) lens.SetRefraction(scene.Refraction);
+                    int revision = lens.Revision;
+                    lens.SetRefraction(scene.Refraction);
                     bool ok = direct.Capture(capture, renderer, continuous);
                     if (!ok) { capture.Dispose(); capture = null; }
                     scene.UsingWindow = direct.UsingWindow;
-                    if (ok && lens != null)
+                    if (ok)
                         lens.Render(renderer.Surface, Color.FromArgb(scene.Cover), scene.Transmission);
-                    bool changed = ok && (renderer.Changed || (lens != null && revision != lens.Revision));
+                    bool changed = ok && (renderer.Changed || revision != lens.Revision);
                     double elapsed = watch.Elapsed.TotalMilliseconds;
                     // Capture and filter the next frame while the previous one is being presented.
                     // Only publishing needs exclusive ownership of the spare bitmap.
@@ -99,11 +99,11 @@ namespace StillLyrics
                     if (target != requested) continue;
                     if (changed)
                     {
-                        Size size = lens == null ? renderer.Surface.Size : lens.OutputSize;
-                        if (spare == null || spare.Surface.Size != size || spare.Compact != (lens != null))
+                        Size size = lens.OutputSize;
+                        if (spare == null || spare.Surface.Size != size)
                         {
                             if (spare != null) spare.Dispose();
-                            spare = new GlassFrameBuffer(size, lens != null);
+                            spare = new GlassFrameBuffer(size);
                         }
                         spare.Publish(renderer);
                     }

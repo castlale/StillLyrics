@@ -23,12 +23,32 @@ namespace StillLyrics
         public string Lrc { get; set; }
         public string Translation { get; set; }
         public string WordTiming { get; set; }
+        public string Ttml { get; set; }
         public bool Instrumental { get; set; }
 
         private Lyrics decoded;
+        private string digest;
+        internal string TtmlDigest
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(Ttml)) return null;
+                if (digest == null)
+                {
+                    // The Spotify and NetEase indexes can return the very same authored file.
+                    using (var hash = System.Security.Cryptography.SHA256.Create())
+                        digest = Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(Ttml)));
+                }
+                return digest;
+            }
+        }
         internal Lyrics Decode()
         {
-            return decoded ?? (decoded = Lyrics.Parse(Lrc, Translation, WordTiming));
+            if (decoded != null) return decoded;
+            if (string.IsNullOrWhiteSpace(Ttml)) return decoded = Lyrics.Parse(Lrc, Translation, WordTiming);
+            if (Source == Catalog.SpotifySource)
+                return decoded = Lyrics.ParseTtml(Ttml, Translation, acceptHeader: head => Catalog.ReadSpotifyHeader(head, this));
+            return decoded = Lyrics.ParseTtml(Ttml, Translation, Source == "本地" ? null : Id);
         }
     }
 
@@ -38,20 +58,45 @@ namespace StillLyrics
         internal int Failures;
         internal bool Instrumental;
         internal string LrStatus, NeteaseStatus, WordStatus;
+        internal DateTimeOffset RetryAt;
+        internal DateTimeOffset? WordRetryAt;
+        internal string SpotifyLookupId;
+        internal bool CheckSpotify;
+
+        internal bool NeedsWordLookup
+        {
+            get
+            {
+                return Items.Count > 0 && (CheckSpotify ||
+                    (WordStatus == null || WordRetryAt <= DateTimeOffset.UtcNow) &&
+                    Items[0].Source == "网易云" && !string.IsNullOrEmpty(Items[0].Id) && !Items[0].Decode().HasWords);
+            }
+        }
+
+        internal void WordLookupFailed(Exception error)
+        {
+            var limited = error as CatalogCooldown;
+            WordStatus = limited != null ? "词库限流" : error is OperationCanceledException ? "请求超时" : "查询失败";
+            // Retry transient failures only on a future cache hit, never in a loop on the current song.
+            WordRetryAt = limited == null ? DateTimeOffset.UtcNow.AddMinutes(1) : limited.Until;
+        }
 
         internal int NextRetrySeconds(int previous)
         {
             if (Failures == 0 || Instrumental || Items.Count > 0) return 0;
-            return previous == 0 ? 5 : Math.Min(60, previous * 2);
+            int backoff = previous == 0 ? 5 : Math.Min(30, previous) * 2;
+            double wait = (RetryAt - DateTimeOffset.UtcNow).TotalSeconds;
+            return (int)Math.Min(int.MaxValue, Math.Max(backoff, Math.Ceiling(wait)));
         }
     }
 
-    internal static class Catalog
+    internal static partial class Catalog
     {
-        private static readonly HttpClient Http = new HttpClient
+        private static readonly CatalogHttp DefaultHttp = new CatalogHttp(new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(8)
-        };
+            Timeout = TimeSpan.FromSeconds(8),
+            MaxResponseContentBufferSize = 8 * 1024 * 1024
+        });
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int LCMapStringEx(string locale, uint flags, string source, int length,
             StringBuilder destination, int capacity, IntPtr version, IntPtr reserved, IntPtr sortHandle);
@@ -146,45 +191,63 @@ namespace StillLyrics
             return !string.IsNullOrWhiteSpace(track.Album) && Canon(edition.Album) == Canon(track.Album);
         }
 
-        internal static IEnumerable<Edition> Rank(IEnumerable<Edition> editions, Playback track, string title)
+        // Spotify may report a shorter playback interval than the catalog recording.
+        // Only a full release match can justify a longer file. Keep the player's clock.
+        private static bool LongerRelease(Edition e, Playback track, string title)
+        {
+            return !e.Instrumental && track.Duration > 0 && e.Duration > track.Duration + 6 &&
+                e.Duration <= track.Duration + 12 && title == track.Title &&
+                Canon(e.Title) == Canon(track.Title) && Full(e.Artist, track) &&
+                AlbumMatches(e, track) && Canon(track.Album).Length > 0;
+        }
+
+        internal static bool Allowed(Playback track, Edition edition)
+        {
+            return edition != null && (track.IsExcluded == null || !track.IsExcluded(edition)) &&
+                (edition.Source != SpotifySource || string.IsNullOrEmpty(track.SpotifyId) || edition.Id == track.SpotifyId);
+        }
+
+        internal static IEnumerable<Edition> Rank(IEnumerable<Edition> editions, Playback track, string title, bool manual = false)
         {
             string target = SearchTitle(title);
             var soundtrack = SoundtrackTitle.Match(Simplify(title));
-            string expected = GuestCredit.Match(Simplify(track.Title)).Groups[1].Value;
-            var candidates = editions.ToList();
-            var matches = candidates.Where(e => CompatibleGuests(e, track, expected) && (SoundtrackMatch(e, track, soundtrack) ||
+            string expected = GuestCredit.Match(Simplify(title)).Groups[1].Value;
+            bool requireGuest = expected.Length > 0 && (manual || title != track.Title);
+            if (expected.Length == 0) expected = GuestCredit.Match(Simplify(track.Title)).Groups[1].Value;
+            var candidates = editions.Where(e => Allowed(track, e)).ToList();
+            var matches = candidates.Where(e => CompatibleGuests(e, track, expected) &&
+                (!requireGuest || GuestCredit.IsMatch(Simplify(e.Title)) ||
+                    ArtistKey(track.LeadArtist + "、" + expected) == ArtistKey(e.Artist)) &&
+                (SoundtrackMatch(e, track, soundtrack) ||
                 ((SearchTitle(e.Title) == target || (e.Aliases != null &&
                     e.Aliases.Any(alias => SearchTitle(e.Title + " (" + alias + ")") == target))) &&
                 (Full(e.Artist, track) || ArtistKey(e.Artist) == ArtistKey(track.LeadArtist) ||
                     (expected.Length > 0 && ArtistKey(track.LeadArtist + "、" + expected) == ArtistKey(e.Artist))) &&
-                Math.Abs(e.Duration - track.Duration) <= (Full(e.Artist, track) ? 6 : 2)))).ToList();
-            if (matches.Count == 0 && expected.Length == 0)
-                matches = candidates.Where(e => TranslatedTitle(e, track, title)).ToList();
+                (Math.Abs(e.Duration - track.Duration) <= (Full(e.Artist, track) ? 6 : 2) ||
+                    LongerRelease(e, track, title))))).ToList();
+            // An instrumental exact hit must not hide a plausible vocal version in the manual picker.
+            if (expected.Length == 0 && (matches.Count == 0 || (manual && matches.All(e => e.Instrumental))))
+                matches.AddRange(candidates.Where(e => TranslatedTitle(e, track, title)));
             return matches
-                .OrderBy(e => Math.Abs(e.Duration - track.Duration) > 2)
+                .OrderBy(e => Math.Abs(e.Duration - track.Duration) > 6)
+                .ThenBy(e => Math.Abs(e.Duration - track.Duration) > 2)
                 .ThenByDescending(e => Full(e.Artist, track))
                 .ThenByDescending(e => AlbumMatches(e, track))
                 .ThenBy(e => Math.Abs(e.Duration - track.Duration))
-                .ThenByDescending(e => !string.IsNullOrWhiteSpace(e.WordTiming));
+                .ThenByDescending(e => !string.IsNullOrWhiteSpace(e.WordTiming) || !string.IsNullOrWhiteSpace(e.Ttml));
         }
 
-        private static async Task<T> Json<T>(string url, CancellationToken token, bool netease)
+        private static async Task<T> Json<T>(CatalogHttp http, string url, CancellationToken token)
         {
-            using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+            using (var response = await http.Get(url, token).ConfigureAwait(false))
             {
-                request.Headers.UserAgent.ParseAdd("StillLyrics/2.0");
-                if (netease)
-                    request.Headers.Referrer = new Uri("https://music.163.com/");
-                using (var response = await Http.SendAsync(request, token).ConfigureAwait(false))
+                response.EnsureSuccessStatusCode();
+                var data = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return new JavaScriptSerializer
                 {
-                    response.EnsureSuccessStatusCode();
-                    var data = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    return new JavaScriptSerializer
-                    {
-                        MaxJsonLength = 8 * 1024 * 1024
-                    }.Deserialize<T>(data);
-                }
+                    MaxJsonLength = 8 * 1024 * 1024
+                }.Deserialize<T>(data);
             }
         }
 
@@ -207,7 +270,7 @@ namespace StillLyrics
 
         private sealed class SearchBody
         {
-            public Song[] songs { get; set; }
+            public object[] songs { get; set; }
         }
 
         private sealed class Song
@@ -260,65 +323,127 @@ namespace StillLyrics
             return original.Count > 0 ? original : hits;
         }
 
-        private static async Task<List<Edition>> Lr(Playback track, string title, string query, string artist, CancellationToken token)
+        private static bool InvalidCandidate(Exception ex)
         {
-            var rows = await Json<LrRecord[]>("https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(query)
-                + "&artist_name=" + Uri.EscapeDataString(artist), token, false).ConfigureAwait(false);
-            return Rank((rows ?? new LrRecord[0]).Where(r => r.instrumental || !string.IsNullOrWhiteSpace(r.syncedLyrics))
-                .Select(r => new Edition { Source = "LRCLIB", Id = r.id,
-                Title = r.trackName, Artist = r.artistName, Album = r.albumName, Duration = r.duration ?? 0,
-                Lrc = r.syncedLyrics, Instrumental = r.instrumental })
-                .Where(e => e.Instrumental || e.Decode().Count > 0), track, title).ToList();
+            // Framework number converters wrap invalid JSON fields in a plain Exception.
+            ex = ex.GetBaseException();
+            return ex is FormatException || ex is OverflowException || ex is ArgumentException ||
+                ex is InvalidOperationException || ex is InvalidCastException;
         }
 
-        private static async Task<List<Edition>> Netease(Playback track, string title, string query, string artist, CancellationToken token, bool all)
+        // Convert each row separately. A malformed duration must not invalidate the full response.
+        private static IEnumerable<T> Candidates<T>(object[] rows, CancellationToken token, Action partial) where T : class
         {
-            var data = await Json<SearchReply>("https://music.163.com/api/search/get/web?type=1&limit=12&s=" + Uri.EscapeDataString(query + " " + artist), token, true).ConfigureAwait(false);
+            var serializer = new JavaScriptSerializer();
+            foreach (var row in rows ?? new object[0])
+            {
+                token.ThrowIfCancellationRequested();
+                T candidate;
+                try { candidate = serializer.ConvertToType<T>(row); }
+                catch (Exception ex)
+                {
+                    if (!InvalidCandidate(ex)) throw;
+                    partial();
+                    continue;
+                }
+                if (candidate != null) yield return candidate;
+            }
+        }
+
+        private static async Task<List<Edition>> Lr(Playback track, string title, string query, string artist,
+            CancellationToken token, CatalogHttp http, bool all, Action partial)
+        {
+            var rows = await Json<object[]>(http, "https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(query)
+                + "&artist_name=" + Uri.EscapeDataString(artist), token).ConfigureAwait(false);
+            var hits = new List<Edition>();
+            foreach (var r in Candidates<LrRecord>(rows, token, partial))
+            {
+                if (!r.instrumental && string.IsNullOrWhiteSpace(r.syncedLyrics)) continue;
+                var e = new Edition { Source = "LRCLIB", Id = r.id, Title = r.trackName, Artist = r.artistName,
+                    Album = r.albumName, Duration = r.duration ?? 0, Lrc = r.syncedLyrics, Instrumental = r.instrumental };
+                if (e.Instrumental || e.Decode().Count > 0) hits.Add(e);
+            }
+            return Rank(hits, track, title, all).ToList();
+        }
+
+        private static async Task<List<Edition>> Netease(Playback track, string title, string query, string artist,
+            CancellationToken token, bool all, CatalogHttp http, Action partial)
+        {
+            var data = await Json<SearchReply>(http, "https://music.163.com/api/search/get/web?type=1&limit=12&s=" + Uri.EscapeDataString(query + " " + artist), token).ConfigureAwait(false);
             if (data == null || data.code != 200)
                 throw new HttpRequestException("网易云查询失败");
             var songs = data.result == null ? null : data.result.songs;
-            var editions = (songs ?? new Song[0]).Select(s => new Edition { Source = "网易云", Id = s.id.ToString(), Title = s.name, Aliases = s.alias, Artist = string.Join("、", (s.artists ?? new Person[0]).Select(p => p.name)), Album = s.album == null ? "" : s.album.name, Duration = s.duration / 1000 });
+            var editions = Candidates<Song>(songs, token, partial).Select(s => new Edition {
+                Source = "网易云", Id = s.id.ToString(), Title = s.name, Aliases = s.alias,
+                Artist = string.Join("、", (s.artists ?? new Person[0]).Where(p => p != null).Select(p => p.name)),
+                Album = s.album == null ? "" : s.album.name, Duration = s.duration / 1000 });
             var hits = new List<Edition>();
             bool unavailable = false;
-            foreach (var e in Rank(editions, track, title).Take(3))
+            foreach (var e in Rank(editions, track, title, all).Take(3))
             {
-                var t = await Json<Timings>("https://music.163.com/api/song/lyric/v1?id=" + e.Id + "&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0", token, true).ConfigureAwait(false);
-                if (t == null || t.code != 200)
+                try
                 {
-                    unavailable = true;
-                    continue;
+                    var t = await Json<Timings>(http, "https://music.163.com/api/song/lyric/v1?id=" + e.Id + "&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0", token).ConfigureAwait(false);
+                    if (t == null || t.code != 200) { unavailable = true; continue; }
+                    e.Lrc = StripCredits(t.lrc == null ? "" : t.lrc.lyric);
+                    e.WordTiming = t.yrc == null ? null : t.yrc.lyric;
+                    e.Translation = t.tlyric == null ? null : t.tlyric.lyric;
+                    if (e.Decode().Count == 0) continue;
+                    hits.Add(e);
+                    if (!all) break;
                 }
-                e.Lrc = StripCredits(t.lrc == null ? "" : t.lrc.lyric);
-                e.WordTiming = t.yrc == null ? null : t.yrc.lyric;
-                e.Translation = t.tlyric == null ? null : t.tlyric.lyric;
-                if (e.Decode().Count == 0)
-                    continue;
-                hits.Add(e);
-                if (!all)
+                catch (CatalogCooldown)
+                {
+                    if (hits.Count == 0) throw;
+                    unavailable = true;
                     break;
+                }
+                catch (Exception ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!(ex is HttpRequestException || ex is OperationCanceledException || InvalidCandidate(ex))) throw;
+                    unavailable = true;
+                }
             }
 
             if (hits.Count == 0 && unavailable) throw new HttpRequestException("网易云歌词暂不可用");
+            if (unavailable) partial();
             return hits;
         }
 
-        private static async Task<Edition> SupplementWords(Edition song, CancellationToken token)
+        private const string AmllRepository = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/";
+
+        private static async Task<string> ReadAmll(string path, CancellationToken token, CatalogHttp http)
+        {
+            using (var response = await (http ?? DefaultHttp).Get(AmllRepository + path, token).ConfigureAwait(false))
+            {
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+                response.EnsureSuccessStatusCode();
+                if (response.Content == null || response.Content.Headers.ContentLength > 1024 * 1024) return null;
+                var raw = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return raw.Length > 1024 * 1024 || raw.IndexOf('\uFFFD') >= 0 ? null : raw;
+            }
+        }
+
+        internal static async Task<Edition> SupplementWords(Edition song, CancellationToken token, CatalogHttp http)
         {
             // AMLL indexes authored word timings by the NetEase recording ID.
-            if (song == null || song.Decode().HasWords)
+            if (song == null || song.Source != "网易云" || !Regex.IsMatch(song.Id ?? "", @"\A[0-9]{1,19}\z") ||
+                song.Decode().HasWords)
                 return null;
             using (var budget = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 budget.CancelAfter(TimeSpan.FromSeconds(3));
-                var url = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/" + song.Id + ".yrc";
-                using (var response = await Http.GetAsync(url, budget.Token).ConfigureAwait(false))
+                // Both formats share a deadline. A failed host or a cooldown should not trigger another request.
+                foreach (var extension in new[] { ".ttml", ".yrc" })
                 {
-                    if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
-                    response.EnsureSuccessStatusCode();
-                    var raw = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var raw = await ReadAmll("ncm-lyrics/" + song.Id + extension, budget.Token, http).ConfigureAwait(false);
+                    if (raw == null) continue;
+                    bool ttml = extension == ".ttml";
                     var rich = new Edition
                     {
-                        Source = "网易云 / AMLL",
+                        Source = ttml ? "网易云 / AMLL TTML" : "网易云 / AMLL YRC",
                         Id = song.Id,
                         Title = song.Title,
                         Aliases = song.Aliases,
@@ -326,10 +451,12 @@ namespace StillLyrics
                         Album = song.Album,
                         Duration = song.Duration,
                         Translation = song.Translation,
-                        WordTiming = raw
+                        Ttml = ttml ? raw : null,
+                        WordTiming = ttml ? null : raw
                     };
-                    return rich.Decode().HasWords ? rich : null;
+                    if (rich.Decode().HasWords) return rich;
                 }
+                return null;
             }
         }
 
@@ -338,86 +465,146 @@ namespace StillLyrics
             return Regex.Replace(lrc ?? "", @"(?im)^\[[\d:.]+\]\s*(?:作词|作曲|编曲|制作人|混音|母带|发行|监制|Producer|Composer|Lyricist|OP|SP)(?:\s+[a-z ]+)?\s*[:：][^\n]*(?:\n|$)", "");
         }
 
-        internal static Task<CatalogResult> Find(Playback track, string title, bool all, bool wantWords, bool wantTranslation,
-            CancellationToken token, IProgress<Edition> preview = null)
+        internal static async Task<CatalogResult> Find(Playback track, string title, bool all, bool wantWords, bool wantTranslation,
+            CancellationToken token, IProgress<Edition> preview = null, CatalogHttp requests = null)
         {
+            var http = requests ?? DefaultHttp;
+            bool partialLr = false, partialNetease = false;
             var lr = SearchSpellings(title, track.LeadArtist, token,
-                (name, artist) => Lr(track, title, name, artist, token));
+                (name, artist) => Lr(track, title, name, artist, token, http, all, () => partialLr = true));
             var netease = SearchSpellings(title, track.LeadArtist, token,
-                (name, artist) => Netease(track, title, name, artist, token, all));
-            return Collect(track, title, wantWords || all, wantTranslation, token, preview, lr, netease);
+                (name, artist) => Netease(track, title, name, artist, token, all, http, () => partialNetease = true));
+            var result = await Collect(track, title, wantWords || all, wantTranslation, token, preview, lr, netease, http, all).ConfigureAwait(false);
+            if (partialLr) { result.LrStatus += "（部分失败）"; result.Failures++; }
+            if (partialNetease) { result.NeteaseStatus += "（部分失败）"; result.Failures++; }
+            return result;
         }
 
         internal static async Task<CatalogResult> Collect(Playback track, string title, bool wantWords, bool wantTranslation,
-            CancellationToken token, IProgress<Edition> preview, Task<List<Edition>> lr, Task<List<Edition>> netease)
+            CancellationToken token, IProgress<Edition> preview, Task<List<Edition>> lr, Task<List<Edition>> netease,
+            CatalogHttp http = null, bool manual = false)
         {
             var result = new CatalogResult();
-            var pending = new List<Task<List<Edition>>> { lr, netease };
-            Edition local = null;
-            while (pending.Count > 0)
+            var pending = new List<Task> { netease, lr };
+            Edition local = null, shown = null;
+            Task<Edition> words = null;
+            bool tryNetease = wantWords;
+            if (wantWords && title == track.Title && ValidSpotifyId(track.SpotifyId))
+            {
+                result.SpotifyLookupId = track.SpotifyId;
+                words = SpotifyWords(track, track.SpotifyId, token, http);
+                pending.Add(words);
+            }
+            // A provider can finish late even after the song has changed.
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending.Add(cancelled.Task);
+            using (token.Register(() => cancelled.TrySetResult(true)))
+            while (pending.Count > 1)
             {
                 var ready = await Task.WhenAny(pending).ConfigureAwait(false);
-                pending.Remove(ready);
-                List<Edition> hits;
-                try
-                {
-                    hits = await ready.ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    token.ThrowIfCancellationRequested();
-                    string cause = ex is OperationCanceledException ? "请求超时" : "查询失败";
-                    if (ready == netease) result.NeteaseStatus = cause;
-                    else result.LrStatus = cause;
-                    result.Failures++;
-                    continue;
-                }
                 token.ThrowIfCancellationRequested();
-                hits = hits.Where(e => e.Instrumental || e.Decode().Count > 0).ToList();
-                string status = hits.Count == 0 ? "未匹配" : hits.All(e => e.Instrumental) ? "纯音乐" : "已匹配";
-                if (ready == netease)
+                pending.Remove(ready);
+                Edition candidate = null;
+                if (ready == words)
                 {
-                    result.NeteaseStatus = status;
-                    local = hits.FirstOrDefault();
+                    try
+                    {
+                        var rich = await words.ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                        if (Allowed(track, rich))
+                        {
+                            tryNetease = false;
+                            result.WordStatus = rich.Ttml == null ? "已匹配 YRC" : "已匹配 TTML";
+                            result.Items.Add(rich);
+                            candidate = rich;
+                        }
+                        else result.WordStatus = "无逐字版本";
+                    }
+                    catch (Exception ex)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        // Both indices use the same host. Do not repeat a transport failure or cooldown.
+                        tryNetease = false;
+                        result.WordLookupFailed(ex);
+                        result.Failures++;
+                    }
+                    words = null;
                 }
-                else result.LrStatus = status;
-                result.Items.AddRange(hits);
-                if (preview == null) continue;
-                var first = hits.FirstOrDefault(e => !e.Instrumental && Math.Abs(e.Duration - track.Duration) <= 2 &&
-                    Full(e.Artist, track) && !TranslatedTitle(e, track, title));
-                if (first == null) continue;
-                preview.Report(first);
-                preview = null;
-            }
+                else
+                {
+                    List<Edition> hits;
+                    try
+                    {
+                        hits = await (ready == netease ? netease : lr).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string cause = ex is OperationCanceledException ? "请求超时" : "查询失败";
+                        var cooldown = ex as CatalogCooldown;
+                        if (cooldown != null)
+                        {
+                            cause = "词库限流";
+                            if (result.RetryAt == default(DateTimeOffset) || cooldown.Until < result.RetryAt)
+                                result.RetryAt = cooldown.Until;
+                        }
+                        if (ready == netease) result.NeteaseStatus = cause;
+                        else result.LrStatus = cause;
+                        result.Failures++;
+                        continue;
+                    }
+                    hits = hits.Where(e => Allowed(track, e) && (e.Instrumental || e.Decode().Count > 0)).ToList();
+                    string status = hits.Count == 0 ? "未匹配" : hits.All(e => e.Instrumental) ? "纯音乐" : "已匹配";
+                    if (ready == netease)
+                    {
+                        result.NeteaseStatus = status;
+                        local = hits.FirstOrDefault(e => !e.Instrumental);
+                    }
+                    else result.LrStatus = status;
+                    result.Items.AddRange(hits);
+                    if (preview != null) candidate = hits.FirstOrDefault(e => TrustedPreview(e, track, title));
+                }
 
-            if (wantWords && local != null && !local.Decode().HasWords)
-            {
-                try
-                {
-                    var rich = await SupplementWords(local, token).ConfigureAwait(false);
-                    result.WordStatus = rich == null ? "无逐字版本" : "已匹配";
-                    if (rich != null) result.Items.Add(rich);
-                }
-                catch (Exception ex)
+                // Publish the first trustworthy line, then at most one word-timed upgrade.
+                if (preview != null && candidate != null && TrustedPreview(candidate, track, title) &&
+                    (shown == null || (wantWords && !shown.Decode().HasWords && candidate.Decode().HasWords)))
                 {
                     token.ThrowIfCancellationRequested();
-                    result.WordStatus = ex is OperationCanceledException ? "请求超时" : "查询失败";
-                    result.Failures++;
+                    preview.Report(candidate);
+                    shown = candidate;
+                }
+                // Start as soon as NetEase resolves. Only one AMLL download may be in flight.
+                if (tryNetease && local != null && words == null)
+                {
+                    tryNetease = false;
+                    if (!local.Decode().HasWords)
+                    {
+                        words = SupplementWords(local, token, http);
+                        pending.Add(words);
+                    }
                 }
             }
             token.ThrowIfCancellationRequested();
             // Keep equal matches deterministic regardless of which provider responded first.
-            var ranked = Rank(result.Items.OrderBy(e => e.Source == "LRCLIB" ? 0 : 1), track, title).ToList();
+            var ranked = Rank(result.Items.OrderBy(e => e.Source == "LRCLIB" ? 0 : 1), track, title, manual).ToList();
             result.Instrumental = ranked.Count > 0 && ranked.All(e => e.Instrumental) && result.Failures == 0;
             result.Items.Clear();
             // Among equally trustworthy exact recordings, prefer a requested timing or translation layer.
             result.Items.AddRange(ranked.Where(e => !e.Instrumental)
-                .OrderBy(e => Math.Abs(e.Duration - track.Duration) > 2)
+                .OrderByDescending(e => e.Source == SpotifySource && e.Id == track.SpotifyId)
+                .ThenBy(e => Math.Abs(e.Duration - track.Duration) > 6)
+                .ThenBy(e => Math.Abs(e.Duration - track.Duration) > 2)
                 .ThenByDescending(e => Full(e.Artist, track))
                 .ThenByDescending(e => AlbumMatches(e, track))
                 .ThenByDescending(e => Math.Abs(e.Duration - track.Duration) <= 2 && wantWords && e.Decode().HasWords)
                 .ThenByDescending(e => Math.Abs(e.Duration - track.Duration) <= 2 && wantTranslation && e.Decode().HasTranslation));
             return result;
+        }
+
+        private static bool TrustedPreview(Edition edition, Playback track, string title)
+        {
+            return Allowed(track, edition) && !edition.Instrumental && Math.Abs(edition.Duration - track.Duration) <= 2 &&
+                Full(edition.Artist, track) && !TranslatedTitle(edition, track, title);
         }
     }
 }

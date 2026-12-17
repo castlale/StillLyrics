@@ -57,9 +57,10 @@ namespace StillLyrics
 
         private void ShowTransportButtons()
         {
-            transport.Visible = View.ShowTransport && !notice.Active;
-            previous.Visible = nextSong.Visible = View.ShowTransport && !notice.Active &&
-                (!View.Compact || compactControlsOpen || compactReveal > 0);
+            // A moving child HWND copies its old pixels before WM_PAINT, including the black
+            // screen edge and any focus frame. Only interactive controls need child windows.
+            previous.Visible = transport.Visible = nextSong.Visible =
+                View.ShowTransport && !notice.Active && compactControlsOpen;
         }
 
         private void AddDockedOutline(GraphicsPath path)
@@ -114,6 +115,13 @@ namespace StillLyrics
                 format.LineAlignment = StringAlignment.Center;
                 format.Alignment = View.CenterText ? StringAlignment.Center : StringAlignment.Near;
                 format.Trimming = StringTrimming.EllipsisCharacter;
+#if COMPACT_PREVIEW
+                if (PaintSecondary(g, box, format, text))
+                {
+                    g.Restore(textClip);
+                    return;
+                }
+#endif
                 var outgoing = lineTransition.Outgoing;
                 float progress = outgoing != null && animationsAllowed ? lineTransition.Progress(clock.Elapsed.TotalMilliseconds) : 1f;
                 if (progress < 1)
@@ -151,21 +159,6 @@ namespace StillLyrics
             int alpha = (int)Math.Round(255 * opacity);
             Color foreground = Ink;
             Color baseColor = timed ? CompactColor(Color.Gray, foreground, 4.5) : foreground;
-            var lens = ActiveLens;
-            if (lens != null && lens.OutlineInk)
-            {
-                var halo = foreground == Color.Black ? Color.White : Color.Black;
-                using (var brush = new SolidBrush(Color.FromArgb(alpha, halo)))
-                {
-                    int radius = Math.Max(1, Px(1));
-                    foreach (var direction in HaloOffsets)
-                    {
-                        var outline = box;
-                        outline.Offset(radius * direction.X, radius * direction.Y);
-                        g.DrawString(text, font, brush, outline, format);
-                    }
-                }
-            }
             using (var ink = new SolidBrush(Color.FromArgb(alpha, baseColor)))
                 g.DrawString(text, font, ink, box, format);
             if (!timed || highlight <= 0) return;
@@ -185,6 +178,5 @@ namespace StillLyrics
                 g.Restore(clip);
             }
         }
-        private static readonly Point[] HaloOffsets = { new Point(-1, 0), new Point(1, 0), new Point(0, -1), new Point(0, 1) };
     }
 }

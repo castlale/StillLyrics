@@ -1,5 +1,5 @@
 param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'bin'), [switch]$Check, [switch]$WindowCheck, [switch]$OnlineCheck, [switch]$WeChatEdition, [switch]$FrostCheck, [string]$MakeAppx, [switch]$FrameCheck,
-    [string]$PackagePath = (Join-Path $PSScriptRoot 'StillLyrics.WeChatEdition.msix'))
+    [switch]$CompactPreview, [string]$PackagePath = (Join-Path $PSScriptRoot 'StillLyrics.WeChatEdition.msix'))
 $ErrorActionPreference = 'Stop'
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $outDir = $OutputDirectory
@@ -7,7 +7,12 @@ if ($WeChatEdition -and !$PSBoundParameters.ContainsKey('OutputDirectory')) { $o
 [void](New-Item -ItemType Directory -Force -Path $outDir)
 $sourceDir = Join-Path $PSScriptRoot 'src'
 $sources = (Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Filter '*.cs' | Sort-Object Name, FullName).FullName
-$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Net.Http.dll','WPF\UIAutomationClient.dll','WPF\UIAutomationTypes.dll','WPF\WindowsBase.dll') |
+if ($CompactPreview) {
+    if ($WeChatEdition -or !$PSBoundParameters.ContainsKey('OutputDirectory')) { throw 'Use a separate OutputDirectory for the desktop preview.' }
+    $sources += '/define:COMPACT_PREVIEW'
+    $sources += (Join-Path $PSScriptRoot 'design/compact-v1/CompactPreview.cs')
+}
+$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Net.Http.dll','System.Xml.dll','System.Xml.Linq.dll','WPF\UIAutomationClient.dll','WPF\UIAutomationTypes.dll','WPF\WindowsBase.dll') |
     ForEach-Object { '/reference:' + (Join-Path $fx $_) }
 $refs += @('System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runtime.InteropServices.WindowsRuntime.dll') |
     ForEach-Object { '/reference:' + (Join-Path $fx $_) }
@@ -16,8 +21,9 @@ $refs += @('Windows.Foundation.winmd','Windows.Media.winmd','Windows.Storage.win
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'packaging/AppxManifest.xml'))
 $version = [version]$manifest.Package.Identity.Version
 $metadata = Join-Path ([IO.Path]::GetTempPath()) ('StillLyrics-Version-' + [Guid]::NewGuid().ToString('N') + '.cs')
+$versionAttribute = '[assembly: System.Reflection.AssemblyVersion("' + $version + '")]'
 try {
-    [IO.File]::WriteAllText($metadata, ('[assembly: System.Reflection.AssemblyVersion("' + $version + '")]'))
+    [IO.File]::WriteAllText($metadata, $versionAttribute)
     & (Join-Path $fx 'csc.exe') /nologo /optimize+ /utf8output /codepage:65001 /target:winexe /platform:x64 ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + (Join-Path $outDir 'StillLyrics.exe')) @refs @sources $metadata
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 } finally { if (Test-Path -LiteralPath $metadata) { Remove-Item -LiteralPath $metadata } }
@@ -47,8 +53,11 @@ if ($WeChatEdition) {
 if ($Check -or $WindowCheck -or $OnlineCheck -or $FrostCheck -or $FrameCheck) {
     $testExe = Join-Path ([IO.Path]::GetTempPath()) ('StillLyricsCheck-' + [Guid]::NewGuid().ToString('N') + '.exe')
     try {
-        & (Join-Path $fx 'csc.exe') /nologo /optimize+ /codepage:65001 /target:exe /platform:x64 /main:StillLyrics.TimingCheck ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + $testExe) @refs @sources (Join-Path $PSScriptRoot 'tests\TimingCheck.cs')
+        $tests = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -File -Filter '*.cs' | Sort-Object Name).FullName
+        [IO.File]::WriteAllText($metadata, $versionAttribute)
+        & (Join-Path $fx 'csc.exe') /nologo /optimize+ /codepage:65001 /target:exe /platform:x64 /main:StillLyrics.TimingCheck ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + $testExe) @refs @sources @tests $metadata
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
+        & (Join-Path $PSScriptRoot 'tests\LauncherRegression.ps1')
         $options = @()
         if ($WindowCheck) { $options += '--window' }
         if ($FrameCheck) { $options += '--frames' }
@@ -56,7 +65,10 @@ if ($Check -or $WindowCheck -or $OnlineCheck -or $FrostCheck -or $FrameCheck) {
         if ($OnlineCheck) { $options += '--online' }
         & $testExe @options
         if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-    } finally { if (Test-Path -LiteralPath $testExe) { Remove-Item -LiteralPath $testExe } }
+    } finally {
+        if (Test-Path -LiteralPath $metadata) { Remove-Item -LiteralPath $metadata }
+        if (Test-Path -LiteralPath $testExe) { Remove-Item -LiteralPath $testExe }
+    }
 }
 if ($WeChatEdition -and $MakeAppx) {
     & $MakeAppx pack /d $outDir /p $PackagePath /o

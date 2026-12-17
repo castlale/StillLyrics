@@ -14,7 +14,8 @@ function Get-IslandPackage {
     Get-AppxPackage -Name $manifest.Package.Identity.Name | Where-Object { $_.Publisher -eq $manifest.Package.Identity.Publisher }
 }
 $package = Get-IslandPackage
-if (!$package -or [version]$package.Version -lt [version]$manifest.Package.Identity.Version) {
+$requiredVersion = [version]$manifest.Package.Identity.Version
+if (!$package -or [version]$package.Version -lt $requiredVersion) {
     if (!(Test-Path -LiteralPath $msix)) { throw '缺少 StillLyrics.WeChatEdition.msix。' }
     # Windows requires an elevated installer for an unsigned MSIX with executable content.
     $installer = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -PassThru -Wait -ArgumentList ('-NoProfile -ExecutionPolicy RemoteSigned -File "' + $PSCommandPath + '" -Install')
@@ -22,4 +23,7 @@ if (!$package -or [version]$package.Version -lt [version]$manifest.Package.Ident
     $package = Get-IslandPackage
 }
 if (!$package) { throw '当前用户尚未注册通知版。如果使用其他管理员账号安装，请用自己的 Windows 账号检查安装状态。' }
+if ([version]$package.Version -lt $requiredVersion) {
+    throw "当前用户的微信通知版仍为 $($package.Version)，需要 $requiredVersion 或更高版本。请退出定格词岛，再用当前 Windows 账号重新启动通知版。"
+}
 Start-Process explorer.exe -ArgumentList ('shell:AppsFolder\' + $package.PackageFamilyName + '!Island')

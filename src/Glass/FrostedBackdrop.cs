@@ -17,7 +17,6 @@ namespace StillLyrics
         internal Bitmap Surface { get; private set; }
         internal readonly CompactGlass Lens;
         internal bool FastSampling;
-        internal void CopyBlur(int[] output) { Buffer.BlockCopy(pixels, 0, output, 0, pixels.Length); }
 
         internal FrostedBackdrop(Size size, int cell, CompactGlass lens)
         {
@@ -55,7 +54,7 @@ namespace StillLyrics
                 // Format32bppRgb reserves the fourth byte. Only visible channels count as motion.
                 for (int i = 0; !changed && i < pixels.Length; i += 4)
                     changed = previous[i] != pixels[i] || previous[i + 1] != pixels[i + 1] || previous[i + 2] != pixels[i + 2];
-                if (Lens != null && Lens.Sample(source, strideBytes)) changed = true;
+                if (Lens.Sample(source, strideBytes)) changed = true;
                 if (!changed) return true;
                 Buffer.BlockCopy(pixels, 0, previous, 0, pixels.Length);
                 // A [1 2 1] kernel on both axes softens the edge before interpolation back to display size.
@@ -69,7 +68,7 @@ namespace StillLyrics
                     for (int c = i; c < i + 3; c++)
                         pixels[c] = (byte)((Row(c + up, left, right) + 2 * Row(c, left, right) + Row(c + down, left, right) + 8) / 16);
                 }
-                if (Lens != null) Lens.UpdateBlur(pixels, small.Size);
+                Lens.UpdateBlur(pixels, small.Size);
                 data = Surface.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
                 try { Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
                 finally { Surface.UnlockBits(data); }
@@ -91,7 +90,7 @@ namespace StillLyrics
             small.Dispose();
             edges.Dispose();
             if (Surface != null) { Surface.Dispose(); Surface = null; }
-            if (Lens != null) Lens.Dispose();
+            Lens.Dispose();
         }
     }
 }

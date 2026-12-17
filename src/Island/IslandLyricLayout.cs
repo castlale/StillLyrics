@@ -29,7 +29,7 @@ namespace StillLyrics
                     {
                         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                         lyricLayout = new LyricLayout(g, current, lyricFont, smallLyricFont,
-                            TextColumnAt(1).Width, View.Compact ? 1 : 2);
+                            TextColumnAt(1).Width, 1);
                     }
                 }
             }
@@ -37,7 +37,7 @@ namespace StillLyrics
             double start = current == liveLine ? livePosition : current.At;
             // Spotify's on-screen line has no end stamp. Pace it from its first observation.
             double end = current == liveLine ? start + Math.Max(2, current.Text.Length / 6.0) :
-                next != null ? next.At : track.Duration;
+                Math.Min(current.Until, next != null ? next.At : track.Duration);
             int row = lyricLayout.PageAt(position, start, end);
             double delta = position - previousLyricPosition;
             previousLyricPosition = position;
@@ -56,7 +56,7 @@ namespace StillLyrics
 
         private void DrawCurrentPage(Graphics g, StringFormat format, RectangleF box, string text, float alpha, bool timed)
         {
-            bool wholeLine = View.Compact && lyricLayout != null && lyricLayout.SmallWidth <= box.Width;
+            bool wholeLine = lyricLayout != null && lyricLayout.SmallWidth <= box.Width;
             float p = fadingRow < 0 || wholeLine ? 1 : Math.Min(1, (clock.ElapsedMilliseconds - phraseStarted) / (float)PhraseFadeMs);
             if (p < 1)
                 DrawLyricPage(g, format, box, lyricLayout, fadingRow, text, alpha * (1 - p), timed, lit);
@@ -67,28 +67,16 @@ namespace StillLyrics
             int row, string text, float alpha, bool timed, int highlight)
         {
             if (alpha <= 0) return;
-            if (layout == null || layout.Line.Text != text || (View.Compact && layout.SmallWidth <= box.Width))
+            if (layout == null || layout.Line.Text != text || layout.SmallWidth <= box.Width)
             {
                 Font font = layout != null && layout.FullWidth > box.Width ? smallLyricFont : lyricFont;
-                if (View.Compact) DrawCompactLine(g, box, format, text, font, alpha, timed, highlight);
-                else DrawRow(g, format, box, text, font, alpha, highlight);
+                DrawCompactLine(g, box, format, text, font, alpha, timed, highlight);
                 return;
             }
-            int count = Math.Min(layout.RowsPerPage, layout.Rows.Count - row);
+            if (row < 0 || row >= layout.Rows.Count) return;
             Font face = layout.Smaller ? smallLyricFont : lyricFont;
-            float height = Math.Min(box.Height / count, face.Height + Px(1));
-            if (count > 1)
-            {
-                box.Y += (box.Height - height * count) / 2;
-                box.Height = height;
-            }
-            for (int i = 0; i < count; i++)
-            {
-                var part = layout.Rows[row + i];
-                if (View.Compact) DrawCompactLine(g, box, format, part.Text, face, alpha, timed, highlight - part.Start);
-                else DrawRow(g, format, box, part.Text, face, alpha, highlight - part.Start);
-                box.Y += height;
-            }
+            var part = layout.Rows[row];
+            DrawCompactLine(g, box, format, part.Text, face, alpha, timed, highlight - part.Start);
         }
     }
 }

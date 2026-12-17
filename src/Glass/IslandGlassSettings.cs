@@ -8,9 +8,9 @@ namespace StillLyrics
     {
         private void EditGlass()
         {
-            if (dialogOpen || !View.Compact || !View.Glass) return;
+            if (dialogOpen || !View.Glass) return;
             int initialTransmission = View.GlassTransmission, initialRefraction = View.GlassRefraction;
-            using (var panel = new Form { Text = "紧凑版玻璃强度", FormBorderStyle = FormBorderStyle.FixedToolWindow,
+            using (var panel = new Form { Text = "玻璃强度", FormBorderStyle = FormBorderStyle.FixedToolWindow,
                 StartPosition = FormStartPosition.Manual, ClientSize = new Size(310, 150), ShowInTaskbar = false,
                 AutoScaleMode = AutoScaleMode.Font, TopMost = true })
             {

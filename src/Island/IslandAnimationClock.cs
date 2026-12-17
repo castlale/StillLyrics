@@ -21,10 +21,10 @@ namespace StillLyrics
             if (closed) return false;
 
             if (!animationsAllowed) return false;
-            if (PaletteAnimating || (fadeDuration > 0 && !dragging && !dialogOpen && !menu.Visible)) return true;
+            if (PaletteAnimating || (SlideMoving && (!dialogOpen || glassEditorOpen) && !menu.Visible)) return true;
             if (!Visible) return false;
             if (notice.Active) return noticeExitStart.HasValue || NoticeAnimationAge() < NoticeMotionMs;
-            if (View.Compact && CompactControlsMoving) return true;
+            if (CompactControlsMoving) return true;
             if (fadingRow >= 0 && clock.ElapsedMilliseconds - phraseStarted < PhraseFadeMs) return true;
             return lineTransition.Outgoing != null && lineTransition.Progress(clock.Elapsed.TotalMilliseconds) < 1;
         }
@@ -32,13 +32,13 @@ namespace StillLyrics
         private void UpdateAnimationClock()
         {
             if (!closed)
-                compactLogoTimer.Enabled = Visible && View.Compact && View.ShowTransport && animationsAllowed &&
-                    !notice.Active && !compactControlsOpen && !CompactControlsMoving && fadeTarget > 0;
+                compactLogoTimer.Enabled = Visible && View.ShowTransport && animationsAllowed &&
+                    !notice.Active && !compactControlsOpen && !CompactControlsMoving && !SlideHiding;
             if (!animationsAllowed && !closed)
             {
                 AdvanceCompactControls();
                 if (PaletteAnimating) AdvancePalette(clock.Elapsed.TotalMilliseconds - paletteStarted);
-                if (fadeDuration > 0) RefreshVisibility(hoverPointer(), clock.Elapsed.TotalMilliseconds, false);
+                if (SlideMoving) RefreshVisibility(hoverPointer(), clock.Elapsed.TotalMilliseconds, false);
             }
 
             animateUi = NeedsAnimationFrame();
@@ -93,20 +93,20 @@ namespace StillLyrics
                 else if (View.ShowTransport)
                 {
                     float edge = NoticeExitEdge(clock.Elapsed.TotalMilliseconds - noticeExitStart.Value);
-                    previous.Visible = (!View.Compact || compactControlsOpen) && edge <= previous.Left;
-                    transport.Visible = edge <= transport.Left;
-                    nextSong.Visible = (!View.Compact || compactControlsOpen) && edge <= nextSong.Left;
+                    previous.Visible = compactControlsOpen && edge <= previous.Left;
+                    transport.Visible = compactControlsOpen && edge <= transport.Left;
+                    nextSong.Visible = compactControlsOpen && edge <= nextSong.Left;
                 }
             }
-            if (fadeDuration > 0) RefreshVisibility(hoverPointer(), clock.Elapsed.TotalMilliseconds, false);
-            if (View.Compact && !notice.Active) AdvanceCompactControls();
+            if (SlideMoving) RefreshVisibility(hoverPointer(), clock.Elapsed.TotalMilliseconds, false);
+            if (!notice.Active) AdvanceCompactControls();
 
             if (PaletteAnimating) AdvancePalette(clock.Elapsed.TotalMilliseconds - paletteStarted);
             else if (notice.Active) Invalidate();
             else if (lineTransition.Outgoing != null || fadingRow >= 0)
             {
                 var column = TextColumn;
-                Invalidate(Rectangle.FromLTRB(column.Left, View.Compact ? 0 : Px(28), column.Right, Height));
+                Invalidate(Rectangle.FromLTRB(column.Left, 0, column.Right, Height));
             }
         }
     }

@@ -1,9 +1,6 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Automation;
 
 namespace StillLyrics
@@ -22,10 +19,6 @@ namespace StillLyrics
         private const string Row = "J4_kkGYm5hjbZlztykxr", Active = "SOT5gG00YqnGQ4uR7PwQ";
         private AutomationElement panel, window;
         private Playback lastOpened;
-        private delegate bool WindowCallback(IntPtr hwnd, IntPtr state);
-        [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr state);
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder value, int size);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
 
@@ -61,23 +54,7 @@ namespace StillLyrics
                         if (result != null) return result;
                         panel = null;
                     }
-                    var ids = new HashSet<int>();
-                    foreach (var p in Process.GetProcessesByName("Spotify")) using (p) ids.Add(p.Id);
-                    if (ids.Count == 0) return null;
-                    var windows = new List<IntPtr>();
-                    EnumWindows(delegate(IntPtr hwnd, IntPtr unused)
-                    {
-                        int pid;
-                        GetWindowThreadProcessId(hwnd, out pid);
-                        if (ids.Contains(pid))
-                        {
-                            var cls = new StringBuilder(64);
-                            GetClassName(hwnd, cls, cls.Capacity);
-                            if (cls.ToString() == "Chrome_WidgetWin_1") windows.Add(hwnd);
-                        }
-                        return true;
-                    }, IntPtr.Zero);
-                    foreach (var hwnd in windows)
+                    foreach (var hwnd in SpotifyWindow.FindAll())
                     {
                         var root = AutomationElement.FromHandle(hwnd);
                         var groups = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group));

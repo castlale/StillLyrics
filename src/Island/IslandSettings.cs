@@ -13,6 +13,7 @@ namespace StillLyrics
     {
         private readonly List<Action> refreshChecks = new List<Action>();
         private ToolStripMenuItem songMenu, offsetMenu;
+        private Playback menuRecording;
         [DllImport("user32.dll")]
         private static extern IntPtr MonitorFromPoint(Point point, uint flags);
         [DllImport("shcore.dll")]
@@ -96,7 +97,7 @@ namespace StillLyrics
 
         private void KeepAboveTopTaskbar(long now)
         {
-            if (!View.Compact || !View.DockTop || !Visible || passMouse || fadeTarget == 0 ||
+            if (!View.DockTop || !Visible || passMouse || SlideHiding ||
                 dragging || dialogOpen || menu.Visible || now < nextTaskbarCheck) return;
             nextTaskbarCheck = now + 500;
             var root = GetAncestor(WindowFromPoint(new Point(Left + Width / 2, Top + 2)), 2);
@@ -128,9 +129,18 @@ namespace StillLyrics
             return name != "Progman" && name != "WorkerW" && !name.StartsWith("Shell_", StringComparison.Ordinal);
         }
 
+#if COMPACT_PREVIEW
+        // The archived first-round renderer sets fadeLevel directly.
         private double fadeLevel = 1, fadeStart = 1, fadeTarget = 1;
         private double fadeStarted;
         private int fadeDuration;
+        private bool SlideMoving { get { return fadeDuration > 0; } }
+        private bool SlideHiding { get { return fadeTarget == 0; } }
+#else
+        private readonly IslandSpring spring = new IslandSpring();
+        private bool SlideMoving { get { return spring.Moving; } }
+        private bool SlideHiding { get { return spring.Hiding; } }
+#endif
         private bool passMouse;
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int key);
@@ -139,13 +149,19 @@ namespace StillLyrics
         private Func<Point> hoverPointer = () => Cursor.Position;
         private bool CanUsePlaybackControls { get { return !View.HoverHide || shiftHeld(); } }
 
+        private void UpdatePlaybackCursor(Point local)
+        {
+            bool clickable = (OverScale(local) && CanUsePlaybackControls) || (OverCover(local) && shiftHeld());
+            Cursor = clickable ? Cursors.Hand : Cursors.Default;
+        }
+
         protected override CreateParams CreateParams
         {
             get
             {
                 var p = base.CreateParams;
                 if (notice != null && notice.Active) p.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
-                // Layered + transparent lets Windows route clicks to the window underneath during fade-out.
+                // Layered + transparent lets Windows route clicks to the window underneath while retracting.
                 if (passMouse) p.ExStyle |= 0x80000 | 0x20;
                 return p;
             }
@@ -158,37 +174,38 @@ namespace StillLyrics
 
         internal void RefreshVisibility(Point cursor, double now, bool schedule = true)
         {
-            if (closed || dragging || scrubTrack != null || menu.Visible || (dialogOpen && !glassEditorOpen))
+            if (closed) return;
+            // Mouse capture owns the gesture, but must not freeze a return already in flight.
+            if (dragging || scrubTrack != null || pressedCover != null)
+            {
+                if (SlideMoving)
+                {
+                    UpdateSlide(now, false, false);
+                    ApplyVisibility();
+                    if (schedule) UpdateAnimationClock();
+                }
                 return;
+            }
+            if (menu.Visible || (dialogOpen && !glassEditorOpen)) return;
             var local = new Point(cursor.X - Left, cursor.Y - Top);
-            bool inside = ClientRectangle.Contains(local) && (Region == null || Region.IsVisible(local));
-            bool collapsedLogo = View.Compact && !View.HoverHide && !compactControlsOpen && compactReveal == 0;
+            var hitRegion = stationaryRegion ?? Region;
+            bool inside = ClientRectangle.Contains(local) && (hitRegion == null || hitRegion.IsVisible(local));
+            bool collapsedLogo = !View.HoverHide && !compactControlsOpen && compactReveal == 0;
             bool onIsland = inside && !notice.Active && !glassEditorOpen;
             bool shiftOnIsland = onIsland && View.HoverHide && shiftHeld();
             bool overControl = onIsland && View.ShowTransport &&
                 (collapsedLogo ? transport.Bounds : Rectangle.Union(previous.Bounds, nextSong.Bounds)).Contains(local);
-            bool overScale = inside && OverScale(local);
             bool hover = onIsland && View.HoverHide && !shiftOnIsland;
-            if (View.Compact) SetCompactControlsOpen(View.ShowTransport && (shiftOnIsland || (overControl && !hover)));
-            UpdateReflection(overControl && !hover ? local.X : -1);
-            if (overScale) Cursor = hover ? Cursors.Default : Cursors.Hand;
+            SetCompactControlsOpen(View.ShowTransport && (shiftOnIsland || (overControl && !hover)));
+            if (onIsland) UpdatePlaybackCursor(local);
             bool immediate = !glassEditorOpen && !moving && ((!notice.Active && View.HidePaused && (track == null || !track.Playing)) ||
                 (View.HideFullscreen && FullScreenWindow()));
-            double target = !moving && (hover || immediate) ? 0 : 1;
-            if (fadeDuration > 0) AdvanceFade(now);
-            if (target != fadeTarget || ((immediate || !animationsAllowed) && fadeDuration > 0))
-            {
-                fadeStart = fadeLevel;
-                fadeTarget = target;
-                fadeStarted = now;
-                fadeDuration = immediate || !animationsAllowed ? 0 : (int)Math.Ceiling(Math.Abs(target - fadeStart) *
-                    (target == 0 ? 220 : 180));
-                if (fadeDuration == 0) fadeLevel = target;
-            }
+            bool hide = !moving && (hover || immediate);
+            UpdateSlide(now, hide, immediate);
             bool transparent = hover && !moving;
             if (passMouse != transparent) { passMouse = transparent; UpdateStyles(); }
-            ApplyFadeOpacity();
-            if (fadeLevel == 0 && target == 0) { if (Visible) Hide(); }
+            ApplyVisibility();
+            if (hide && !SlideMoving) { if (Visible) Hide(); }
             else if (!Visible)
             {
                 if (notice.Active) ShowWindow(Handle, 4); // SW_SHOWNOACTIVATE
@@ -197,27 +214,49 @@ namespace StillLyrics
             if (schedule) UpdateAnimationClock();
         }
 
-        private void AdvanceFade(double now)
+        private void UpdateSlide(double now, bool hide, bool immediate)
         {
-            double t = Math.Max(0, Math.Min(1, (now - fadeStarted) / (double)fadeDuration));
-            double eased = t * t * (3 - 2 * t);
-            fadeLevel = fadeStart + (fadeTarget - fadeStart) * eased;
-            if (t >= 1) { fadeLevel = fadeTarget; fadeDuration = 0; }
+            bool animate = !immediate && animationsAllowed && !SystemInformation.HighContrast;
+#if COMPACT_PREVIEW
+            AdvancePreview(now, hide ? 0 : 1, animate);
+#else
+            // A notification must be immediately interactive. A pending first glass frame is still hidden.
+            spring.Update(now, hide, animate && !notice.Active && !(hide && revealDeadline != 0));
+#endif
         }
+
+#if COMPACT_PREVIEW
+        private void AdvancePreview(double now, double target, bool animate)
+        {
+            if (fadeDuration > 0)
+            {
+                double t = Math.Max(0, Math.Min(1, (now - fadeStarted) / fadeDuration));
+                fadeLevel = fadeStart + (fadeTarget - fadeStart) * SlideEase(t, fadeTarget);
+                if (t >= 1) { fadeLevel = fadeTarget; fadeDuration = 0; }
+            }
+            if (target == fadeTarget && (animate || fadeDuration == 0)) return;
+            fadeStart = fadeLevel;
+            fadeTarget = target;
+            fadeStarted = now;
+            fadeDuration = animate ? SlideDuration(fadeStart, target) : 0;
+            if (fadeDuration == 0) fadeLevel = target;
+        }
+#endif
 
         partial void OnFadeSample();
 
-        private void ApplyFadeOpacity()
+        private void ApplyVisibility()
         {
             if (revealDeadline != 0 && (clock.ElapsedMilliseconds >= revealDeadline || notice.Active ||
-                !View.Glass || SystemInformation.HighContrast)) revealDeadline = 0;
-            double value = fadeLevel * (notice.Active ? 1 : View.Alpha / 100.0);
+                !View.Glass || SystemInformation.HighContrast)) FinishGlassWait();
+            ApplySlide();
+            double value = notice.Active ? 1 : View.Alpha / 100.0;
             if (revealDeadline != 0) value = 0;
             if (Math.Abs(Opacity - value) > 0.0001)
             {
                 Opacity = value;
                 OnFadeSample();
-                SyncEdge();
+                SyncEdge(true);
             }
         }
 
@@ -227,7 +266,7 @@ namespace StillLyrics
                 !SystemInformation.HighContrast && nextCapture <= clock.ElapsedMilliseconds)
             {
                 revealDeadline = clock.ElapsedMilliseconds + 450;
-                ApplyFadeOpacity();
+                ApplyVisibility();
             }
             if (!value) revealDeadline = 0;
             base.SetVisibleCore(value);
@@ -236,9 +275,14 @@ namespace StillLyrics
         protected override void OnLocationChanged(EventArgs e)
         {
             base.OnLocationChanged(e);
+            if (topLight != null)
+            {
+                screenTop = Screen.FromControl(this).Bounds.Top;
+                Invalidate(true);
+            }
             if (animationClockRunning) animationDisplay = Screen.FromControl(this).DeviceName;
 
-            SyncEdge();
+            SyncEdge(true);
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -254,6 +298,7 @@ namespace StillLyrics
 
         private void ApplyAppearance(bool restore)
         {
+            ResetSlide();
             var center = View.X.HasValue && View.Y.HasValue ? new Point(View.X.Value + Px(224), View.Y.Value + Px(42)) : Screen.PrimaryScreen.WorkingArea.Location;
             var screen = string.IsNullOrEmpty(View.DisplayDevice)
                 ? (restore ? Screen.FromPoint(center) : Screen.FromControl(this))
@@ -275,31 +320,23 @@ namespace StillLyrics
             timeFont = new Font("Consolas", Px(10), FontStyle.Regular, GraphicsUnit.Pixel);
             if (noticeFont != null) noticeFont.Dispose();
             if (noticeSenderFont != null) noticeSenderFont.Dispose();
-            noticeFont = new Font("Microsoft YaHei UI", Px(View.Compact ? 15 : 22), View.Compact ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Pixel);
-            noticeSenderFont = new Font("Microsoft YaHei UI", Px(View.Compact ? 15 : 14), FontStyle.Bold, GraphicsUnit.Pixel);
+            noticeFont = new Font("Microsoft YaHei UI", Px(15), FontStyle.Regular, GraphicsUnit.Pixel);
+            noticeSenderFont = new Font("Microsoft YaHei UI", Px(15), FontStyle.Bold, GraphicsUnit.Pixel);
             captionFont = new Font(View.Family, 8f * pixelsPerPoint, FontStyle.Regular, GraphicsUnit.Pixel);
-            int leftExtra = View.ShowTransport ? 116 : 0, rightExtra = View.ShowCover ? 52 : 0;
-            if (View.CenterText) leftExtra = rightExtra = Math.Max(leftExtra, rightExtra);
             SetPalette(false);
-            ApplyFadeOpacity();
             var area = screen.WorkingArea;
-            int wideHeight = Math.Max(Px(82), Px(28) + 2 * lyricFont.Height + Math.Max(Px(24), lyricFont.Height) + Px(4));
-            int height = (View.Compact ? Math.Max(Px(32), lyricFont.Height + Px(3)) : wideHeight) + Px(TimelineHeight);
-            Size = new Size(Math.Min(area.Width, Px(View.Compact ? 416 : 448 + leftExtra + rightExtra)), height);
-            int buttonTop = (Height - Px(TimelineHeight) - Px(44)) / 2;
-            previous.Bounds = new Rectangle(Px(16), buttonTop, Px(32), Px(44));
-            transport.Bounds = new Rectangle(Px(48), buttonTop, Px(44), Px(44));
-            nextSong.Bounds = new Rectangle(Px(92), buttonTop, Px(32), Px(44));
-            if (View.Compact)
-            {
-                previous.Bounds = new Rectangle(Px(8), 0, Px(23), Height - Px(TimelineHeight));
-                transport.Bounds = new Rectangle(Px(31), 0, Px(24), Height - Px(TimelineHeight));
-                nextSong.Bounds = new Rectangle(transport.Right, 0, Px(27), Height - Px(TimelineHeight));
-            }
-            if (!View.Compact || !View.ShowTransport) { compactControlsOpen = false; compactReveal = 0; }
+            int height = Math.Max(Px(32), lyricFont.Height + Px(3)) + Px(TimelineHeight);
+            Size = new Size(Math.Min(area.Width, Px(416)), height);
+            screenTop = screen.Bounds.Top;
+#if !COMPACT_PREVIEW
+            topLight = View.DockTop ? TopLightProfile(Height) : null;
+#endif
+            previous.Bounds = new Rectangle(Px(8), 0, Px(23), Height - Px(TimelineHeight));
+            transport.Bounds = new Rectangle(Px(31), 0, Px(24), Height - Px(TimelineHeight));
+            nextSong.Bounds = new Rectangle(transport.Right, 0, Px(27), Height - Px(TimelineHeight));
+            if (!View.ShowTransport) { compactControlsOpen = false; compactReveal = 0; }
             ShowTransportButtons();
-            int top = View.Compact && View.DockTop ? screen.Bounds.Top : area.Top;
-            if (!View.Compact && area.Top > screen.Bounds.Top) top += (int)Math.Ceiling(12 * dpiScale);
+            int top = View.DockTop ? screen.Bounds.Top : area.Top;
             int x = restore ? View.X ?? (area.Left + (area.Width - Width) / 2) : Left;
             int y = restore ? View.Y ?? (area.Top + Px(12)) : Top;
             if (View.DockTop)
@@ -309,37 +346,31 @@ namespace StillLyrics
             }
 
             Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - Width)), Math.Max(top, Math.Min(y, area.Bottom - Height)));
-            int d = View.Compact ? Height : Px(40);
+            int d = Height;
             using (var path = new GraphicsPath())
             {
-                if (View.Compact && View.DockTop)
+                if (View.DockTop)
                 {
                     AddDockedOutline(path);
                 }
                 else
                 {
-                    if (View.DockTop && top == screen.Bounds.Top)
-                        path.AddLine(0, 0, Width, 0);
-                    else
-                    {
-                        path.AddArc(0, 0, d, d, 180, 90);
-                        path.AddArc(Width - d, 0, d, d, 270, 90);
-                    }
+                    path.AddArc(0, 0, d, d, 180, 90);
+                    path.AddArc(Width - d, 0, d, d, 270, 90);
                     path.AddArc(Width - d, Height - d, d, d, 0, 90);
                     path.AddArc(0, Height - d, d, d, 90, 90);
                 }
                 path.CloseFigure();
                 var old = Region;
-                if (!View.Compact) ReleaseEdge();
-                Region = View.Compact ? BuildEdgeRegion(path) : new Region(path);
+                Region = BuildEdgeRegion(path);
                 if (glassOutline != null) glassOutline.Dispose();
                 glassOutline = (GraphicsPath)path.Clone();
-                ClearGlass();
                 if (old != null)
                     old.Dispose();
             }
 
             UpdateText();
+            ApplyVisibility();
             SyncEdge();
             Invalidate();
         }
@@ -441,32 +472,34 @@ namespace StillLyrics
             Option(display, "优先在第二行显示译文", () => View.Translation, () =>
             {
                 View.Translation = !View.Translation;
-                RefreshLayers();
+                if (View.Translation && (lyrics == null || !lyrics.HasTranslation)) RefreshLayers();
             });
             Option(display, "按词源时间逐字高亮", () => View.Karaoke, () =>
             {
                 View.Karaoke = !View.Karaoke;
-                RefreshLayers();
+                if (View.Karaoke && (lyrics == null || !lyrics.HasWords)) RefreshLayers();
+            });
+            Option(display, "逐字歌词优先", () => PreferTimed, () =>
+            {
+                View.PreferWords = !PreferTimed;
+                if (View.PreferWords)
+                {
+                    View.Karaoke = true;
+                    if (lyrics == null || !lyrics.HasWords) RefreshLayers();
+                }
             });
             Option(display, "仅显示歌曲信息", () => View.InfoOnly, () => View.InfoOnly = !View.InfoOnly);
             var look = Group(menu.Items, "词岛外观").DropDownItems;
-            Option(look, "紧凑灵动岛 · 单行", () => View.Compact, () =>
-            {
-                View.Compact = !View.Compact;
-                ReleaseBackdrop();
-                ApplyAppearance(false);
-            });
             Option(look, "毛玻璃 · 透出后方窗口", () => View.Glass, () =>
             {
                 View.Glass = !View.Glass;
                 ReleaseBackdrop();
                 nextCapture = 0;
                 SetPalette(false);
-                ClearGlass();
                 Invalidate(true);
             });
-            var strength = look.Add("紧凑版玻璃强度…", null, (s, e) => EditGlass());
-            refreshChecks.Add(() => strength.Enabled = View.Compact && View.Glass && !SystemInformation.HighContrast);
+            var strength = look.Add("玻璃强度…", null, (s, e) => EditGlass());
+            refreshChecks.Add(() => strength.Enabled = View.Glass && !SystemInformation.HighContrast);
             Option(look, "左侧播放与切歌按钮", () => View.ShowTransport, () =>
             {
                 View.ShowTransport = !View.ShowTransport;
@@ -550,35 +583,41 @@ namespace StillLyrics
                 Option(opacity, v + "%", () => View.Alpha == v, () =>
                 {
                     View.Alpha = v;
-                    ApplyFadeOpacity();
+                    ApplyVisibility();
                 });
-            PickColor(look, "歌词颜色…", () => View.Foreground, c => View.Foreground = c);
-            PickColor(look, "高亮颜色…", () => View.Accent, c => View.Accent = c);
-            PickColor(look, "底色…", () => View.Background, c => View.Background = c);
             menu.Items.Add(new ToolStripSeparator());
             songMenu = Group(menu.Items, "这首歌");
             var sourceNote = songMenu.DropDownItems.Add("当前歌词");
             sourceNote.Enabled = false;
+            Edition menuEdition = null;
             var pinCurrent = songMenu.DropDownItems.Add("记住当前版本", null, (s, e) =>
             {
-                if (edition != null && recording != null)
-                    Pin(recording, edition);
+                if (CurrentSongMenu && menuEdition != null && !UsingLive)
+                    Pin(menuRecording, menuEdition);
             });
-            songMenu.DropDownItems.Add("选择并记住歌词版本…", null, (s, e) => ChooseVersion());
-            songMenu.DropDownItems.Add("导入并记住 LRC 或逐字歌词…", null, (s, e) => ImportFile());
+            songMenu.DropDownItems.Add("选择并记住歌词版本…", null, (s, e) => { if (CurrentSongMenu) ChooseVersion(); });
+            var exclude = songMenu.DropDownItems.Add("排除此版本", null, (s, e) =>
+            {
+                if (CurrentSongMenu && !UsingLive && menuEdition == edition) ExcludeVersion(menuEdition);
+            });
+            var undo = songMenu.DropDownItems.Add("撤销上次排除", null, (s, e) => { if (CurrentSongMenu) UndoExclusion(); });
+            songMenu.DropDownItems.Add("导入并记住 LRC、YRC 或 TTML 歌词…", null, (s, e) => { if (CurrentSongMenu) ImportFile(); });
             songMenu.DropDownItems.Add("恢复自动匹配", null, (s, e) =>
             {
-                if (recording == null)
+                if (!CurrentSongMenu)
                     return;
                 if (choice != null)
                 {
+                    EnsureOwnChoice();
                     choice.Pinned = null;
                     Save();
                 }
 
                 LoadTrack(true);
             });
+            var replay = songMenu.DropDownItems.Add("回听这一句", null, (s, e) => ReplayLine());
             offsetMenu = Group(songMenu.DropDownItems, "歌词时间");
+            var calibrate = offsetMenu.DropDownItems.Add("用此刻校准句首", null, (s, e) => CalibrateLine());
             offsetMenu.DropDownItems.Add("歌词提前 0.25 秒", null, (s, e) => Offset(250));
             offsetMenu.DropDownItems.Add("歌词延后 0.25 秒", null, (s, e) => Offset(-250));
             offsetMenu.DropDownItems.Add("恢复原时间", null, (s, e) => Offset(0));
@@ -594,55 +633,63 @@ namespace StillLyrics
             {
                 foreach (var refresh in refreshChecks)
                     refresh();
-                songMenu.Enabled = recording != null;
-                sourceNote.Text = liveLine != null ? "Spotify 桌面歌词 · 实时" : edition == null ? "当前没有同步歌词" : edition.Source + (lyrics.HasWords ? " · 逐字" : " · 逐行") + (choice != null && choice.Pinned != null ? " · 已记住" : "");
-                offsetMenu.Enabled = liveLine == null;
-                pinCurrent.Enabled = liveLine == null && edition != null;
+                menuRecording = recording;
+                menuEdition = edition;
+                CaptureRehearsalLine();
+                replay.Enabled = CanReplayLine;
+                calibrate.Enabled = CanCalibrateLine;
+                exclude.Enabled = !UsingLive && TrackChoice.VersionKey(edition) != null;
+                undo.Enabled = HasExclusions;
+                songMenu.Enabled = CurrentSongMenu;
+                sourceNote.Text = UsingLive ? "Spotify 桌面歌词 · 实时" : edition == null ? "当前没有同步歌词" : edition.Source + (lyrics.HasWords ? " · 逐字" : " · 逐行") + (HasPinnedLyrics ? " · 已记住" : "");
+                offsetMenu.Enabled = !UsingLive;
+                pinCurrent.Enabled = !UsingLive && edition != null;
                 offsetMenu.Text = "歌词时间  " + ((choice == null ? 0 : choice.OffsetMs) / 1000.0).ToString("+0.00;-0.00;0.00") + " 秒";
             };
         }
 
-        private void RefreshLayers()
+        private bool CurrentSongMenu { get { return menuRecording != null && menuRecording == recording; } }
+
+        private void InvalidateSongMenu()
         {
-            if (recording != null && (choice == null || choice.Pinned == null))
-                LoadTrack(true);
+            if (menuRecording == null) return;
+            menuRecording = null;
+            songMenu.HideDropDown();
+            songMenu.Enabled = false;
         }
 
-        private void PickColor(ToolStripItemCollection items, string title, Func<int> get, Action<int> set)
+        private void RefreshLayers()
         {
-            items.Add(title, null, (s, e) =>
-            {
-                dialogOpen = true;
-                try
-                {
-                    using (var d = new ColorDialog
-                    {
-                        Color = Color.FromArgb(get()),
-                        FullOpen = true
-                    }
+            if (recording != null && (liveLine == null || PreferTimed) && !HasPinnedLyrics)
+                LoadTrack(true, false, true);
+        }
 
-                    )
-                    {
-                        if (d.ShowDialog() == DialogResult.OK)
-                        {
-                            set(d.Color.ToArgb());
-                            ApplyAppearance(false);
-                            Save();
-                        }
-                    }
-                }
-                finally
-                {
-                    dialogOpen = false;
-                }
-            });
+        private void EnsureOwnChoice(string selectedId = null)
+        {
+            // The session may expose only the lead artist. Never write through a borrowed duet pin.
+            var previous = choice;
+            var song = recording;
+            if (selectedId == null && previous != null) selectedId = previous.SpotifyId;
+            if (!string.IsNullOrEmpty(selectedId) && string.IsNullOrEmpty(song.SpotifyId))
+            {
+                song = new Playback { Title = song.Title, Artist = song.Artist, Duration = song.Duration, SpotifyId = selectedId };
+                if (previous != null && !string.IsNullOrEmpty(previous.SpotifyId) && previous.SpotifyId != selectedId)
+                    previous = null;
+            }
+            choice = library.Choice(song, true);
+            if (previous != null && previous != choice)
+            {
+                choice.OffsetMs = previous.OffsetMs;
+                choice.Pinned = previous.Pinned;
+                if (previous.Excluded != null) choice.Excluded = new List<RejectedVersion>(previous.Excluded);
+            }
         }
 
         private void Offset(int delta)
         {
-            if (recording == null)
+            if (!CurrentSongMenu || UsingLive)
                 return;
-            if (choice == null) choice = library.Choice(recording, true);
+            EnsureOwnChoice();
             choice.OffsetMs = delta == 0 ? 0 : Math.Max(-30000, Math.Min(30000, choice.OffsetMs + delta));
             Save();
             UpdateText();
@@ -650,15 +697,16 @@ namespace StillLyrics
 
         private void Pin(Playback item, Edition version)
         {
-            if (!item.SameRecording(recording))
+            if (item != recording)
             {
                 MessageBox.Show("播放曲目已改变，请为当前歌曲重新选择。", "定格词岛");
                 return;
             }
 
             coordinator.Cancel();
-            choice = library.Choice(recording, true);
+            EnsureOwnChoice(version.Source == Catalog.SpotifySource ? version.Id : null);
             choice.Pinned = version;
+            UpdateExclusions();
             ClearLive();
             Save();
             Use(version);
@@ -684,6 +732,31 @@ namespace StillLyrics
             }
         }
 
+        internal static Edition ReadLocalLyrics(Playback item, string path)
+        {
+            var file = new System.IO.FileInfo(path);
+            if (file.Length > 1024 * 1024)
+                throw new System.IO.InvalidDataException("歌词文件超过 1 MB。");
+            string raw = Lyrics.ReadFile(path);
+            var version = new Edition
+            {
+                Source = "本地",
+                Id = file.Name,
+                Title = item.Title,
+                Artist = item.Artist,
+                Duration = item.Duration
+            };
+            if (file.Extension.Equals(".ttml", StringComparison.OrdinalIgnoreCase))
+                version.Ttml = raw;
+            else if (file.Extension.Equals(".yrc", StringComparison.OrdinalIgnoreCase))
+                version.WordTiming = raw;
+            else
+                version.Lrc = raw;
+            if (version.Decode().Count == 0)
+                throw new System.IO.InvalidDataException("没有识别到有效时间标签。");
+            return version;
+        }
+
         private void ImportFile()
         {
             var item = recording;
@@ -694,7 +767,7 @@ namespace StillLyrics
             {
                 using (var d = new OpenFileDialog
                 {
-                    Filter = "同步歌词 (*.lrc;*.yrc)|*.lrc;*.yrc",
+                    Filter = "同步歌词 (*.lrc;*.yrc;*.ttml)|*.lrc;*.yrc;*.ttml",
                     Title = "为「" + item.Title + "」选择歌词"
                 }
 
@@ -702,25 +775,7 @@ namespace StillLyrics
                 {
                     if (d.ShowDialog() != DialogResult.OK)
                         return;
-                    var f = new System.IO.FileInfo(d.FileName);
-                    if (f.Length > 1024 * 1024)
-                        throw new System.IO.InvalidDataException("歌词文件超过 1 MB。");
-                    string raw = System.IO.File.ReadAllText(d.FileName);
-                    var version = new Edition
-                    {
-                        Source = "本地",
-                        Id = f.Name,
-                        Title = item.Title,
-                        Artist = item.Artist,
-                        Duration = item.Duration
-                    };
-                    if (f.Extension.Equals(".yrc", StringComparison.OrdinalIgnoreCase))
-                        version.WordTiming = raw;
-                    else
-                        version.Lrc = raw;
-                    if (version.Decode().Count == 0)
-                        throw new System.IO.InvalidDataException("没有识别到有效时间标签。");
-                    Pin(item, version);
+                    Pin(item, ReadLocalLyrics(item, d.FileName));
                 }
             }
             catch (Exception ex)

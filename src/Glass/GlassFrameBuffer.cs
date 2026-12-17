@@ -27,17 +27,14 @@ namespace StillLyrics
             this.cell = cell;
             this.band = band;
             this.column = column;
-            outline = path == null ? null : path.PathData;
+            outline = path.PathData;
         }
 
         internal FrostedBackdrop CreateRenderer()
         {
-            CompactGlass lens = null;
-            if (outline != null)
-            {
-                using (var path = new GraphicsPath(outline.Points, outline.Types))
-                    lens = new CompactGlass(path, source, Area.Size, band, column);
-            }
+            CompactGlass lens;
+            using (var path = new GraphicsPath(outline.Points, outline.Types))
+                lens = new CompactGlass(path, source, Area.Size, band, column);
             return new FrostedBackdrop(Area.Size, cell, lens);
         }
     }
@@ -46,16 +43,13 @@ namespace StillLyrics
     internal sealed class GlassFrameBuffer : IDisposable
     {
         internal readonly Bitmap Surface;
-        internal readonly bool Compact;
         internal Color Ink, WorstTextBackground;
-        internal bool OutlineInk;
         internal int Revision;
         private readonly int[] pixels;
         private GCHandle pinned;
 
-        internal GlassFrameBuffer(Size size, bool compact)
+        internal GlassFrameBuffer(Size size)
         {
-            Compact = compact;
             pixels = new int[checked(size.Width * size.Height)];
             pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
             try { Surface = new Bitmap(size.Width, size.Height, size.Width * 4, PixelFormat.Format32bppRgb, pinned.AddrOfPinnedObject()); }
@@ -65,14 +59,9 @@ namespace StillLyrics
         internal void Publish(FrostedBackdrop renderer)
         {
             var lens = renderer.Lens;
-            if (lens == null) renderer.CopyBlur(pixels);
-            else
-            {
-                lens.CopyMaterial(pixels);
-                Ink = lens.Ink;
-                WorstTextBackground = lens.WorstTextBackground;
-                OutlineInk = lens.OutlineInk;
-            }
+            lens.CopyMaterial(pixels);
+            Ink = lens.Ink;
+            WorstTextBackground = lens.WorstTextBackground;
             Revision++;
         }
 
