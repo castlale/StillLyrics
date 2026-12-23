@@ -21,6 +21,19 @@ namespace StillLyrics
                 !BackgroundPlayback.MatchesMedia(duet, duet.Title, "NewLead, Singer", 180) &&
                 !BackgroundPlayback.MatchesMedia(duet, duet.Title, "Singer, SomeoneElse", 180),
                 "Conflicting full credits must not authorize a seek");
+            var session = Sample(10.5);
+            session.Artist = "Singer";
+            session.Album = "First";
+            Check(BackgroundPlayback.MatchingAlbum(duet, session) == "First",
+                "A synchronized lead-only session can supply an album to the expanded bar");
+            session.Position = 20;
+            Check(BackgroundPlayback.MatchingAlbum(duet, session) == null, "Reject a stale session clock");
+            session.Position = 10;
+            session.Artist = "Singer、SomeoneElse";
+            Check(BackgroundPlayback.MatchingAlbum(duet, session) == null, "Reject conflicting guests");
+            session.Artist = "Singer";
+            session.Title = "Previous";
+            Check(BackgroundPlayback.MatchingAlbum(duet, session) == null, "Reject metadata after a skip");
         }
 
         private static void Check(bool ok, string message)

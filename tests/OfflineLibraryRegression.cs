@@ -59,6 +59,15 @@ namespace StillLyrics
                 string legacy;
                 using (var sha = SHA256.Create())
                     legacy = Path.Combine(folder, BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(first.Key))).Replace("-", "") + ".json");
+                var notice = Match(first);
+                notice.Source = "网易云";
+                notice.Lrc = "[00:05.00]纯音乐，请欣赏";
+                File.WriteAllText(legacy, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
+                    new { Duration = first.Duration, Album = first.Album, Match = notice }));
+                Check(disk.Read(first) == null, "Skip previously cached catalog notices");
+                disk.Write(first, notice);
+                Check(!Directory.GetFiles(folder, "*.json", SearchOption.AllDirectories).Any(),
+                    "Never save a catalog notice as timed lyrics");
                 File.WriteAllText(legacy, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
                     new { Duration = first.Duration, Album = first.Album, Match = Match(first) }));
                 File.SetLastWriteTimeUtc(legacy, DateTime.UtcNow.AddDays(-365));

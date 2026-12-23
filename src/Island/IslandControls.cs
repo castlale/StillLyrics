@@ -83,6 +83,8 @@ namespace StillLyrics
         {
             int left = View.ShowTransport ? Px(53) + (int)Math.Round(Px(39) * reveal) : Px(18);
             int right = Px(View.ShowCover ? 50 : 18);
+            if (View.ShowTransport && !View.CenterText)
+                right += (int)Math.Round((Width - SpeakerX + Px(13) - right) * reveal);
             if (View.CenterText) left = right = Math.Max(left, right);
             return new Rectangle(left, 0, Math.Max(1, Width - left - right), Height - Px(TimelineHeight));
         }

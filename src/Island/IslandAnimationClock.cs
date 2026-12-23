@@ -24,7 +24,7 @@ namespace StillLyrics
             if (PaletteAnimating || (SlideMoving && (!dialogOpen || glassEditorOpen) && !menu.Visible)) return true;
             if (!Visible) return false;
             if (notice.Active) return noticeExitStart.HasValue || NoticeAnimationAge() < NoticeMotionMs;
-            if (CompactControlsMoving) return true;
+            if (CompactControlsMoving || volumeSpring.Moving) return true;
             if (fadingRow >= 0 && clock.ElapsedMilliseconds - phraseStarted < PhraseFadeMs) return true;
             return lineTransition.Outgoing != null && lineTransition.Progress(clock.Elapsed.TotalMilliseconds) < 1;
         }
@@ -83,6 +83,7 @@ namespace StillLyrics
 
         private void DrawAnimationFrame(int generation)
         {
+            if (volumeSpring.Moving) AdvanceVolume(clock.Elapsed.TotalMilliseconds);
             if (noticeExitStart.HasValue)
             {
                 if (NoticeExitFinished())

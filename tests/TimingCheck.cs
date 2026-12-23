@@ -1510,6 +1510,7 @@ namespace StillLyrics
                     island.Close();
                 }
                 using (var coverIsland = new Island(new Library(), path)) coverIsland.CheckCoverLink();
+                using (var volume = new Island(new Library(), path)) volume.CheckVolume();
                 var compactSettings = new Library();
                 using (var progressIsland = new Island(new Library(), path))
                 {

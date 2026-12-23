@@ -42,6 +42,8 @@ namespace StillLyrics
         private static readonly Regex YrcLine = new Regex(@"^\[([0-9]+),[0-9]+\]", RegexOptions.Compiled);
         private static readonly Regex YrcWord = new Regex(@"\(([0-9]+),[0-9]+,[0-9]+\)", RegexOptions.Compiled);
         private static readonly Regex VisibleText = new Regex(@"[^\s\p{Cf}\p{Cc}\uFFFD]");
+        private static readonly Regex InstrumentalNotice = new Regex(
+            @"^\s*(?:纯音乐|純音樂)\s*[,，]?\s*(?:请欣赏|請欣賞)\s*[。.!！]?\s*$");
         private readonly List<Line> lines = new List<Line>();
         private Line[] backing, overlapping;
         public int Count
@@ -97,7 +99,7 @@ namespace StillLyrics
             return Parse(raw, null, null);
         }
 
-        internal static Lyrics Parse(string raw, string translated, string yrc)
+        internal static Lyrics Parse(string raw, string translated, string yrc, bool catalog = false)
         {
             var result = new Lyrics();
             var ordered = new SortedDictionary<double, Line>();
@@ -147,7 +149,8 @@ namespace StillLyrics
 
             if (!string.IsNullOrWhiteSpace(yrc))
             {
-                bool hasLrc = ordered.Values.Any(line => line.Text.Length > 0);
+                // A timed catalog notice must not prevent a real YRC from standing on its own.
+                bool hasLrc = HasText(ordered.Values, catalog);
                 if (!hasLrc) ordered.Clear();
                 var paired = new HashSet<Line>();
                 foreach (string row in yrc.Split(LineBreaks, StringSplitOptions.RemoveEmptyEntries))
@@ -201,9 +204,14 @@ namespace StillLyrics
             }
 
             // A blank line can mark a deliberate break. Reject only an entirely empty track.
-            if (!ordered.Values.Any(line => line.Text.Length > 0)) return result;
+            if (!HasText(ordered.Values, catalog)) return result;
             result.lines.AddRange(ordered.Values);
             return result.Finish(translated);
+        }
+
+        private static bool HasText(IEnumerable<Line> source, bool catalog)
+        {
+            return source.Any(line => line.Text.Length > 0 && (!catalog || !InstrumentalNotice.IsMatch(line.Text)));
         }
 
         private Lyrics Finish(string translated, bool preferEmbedded = false)

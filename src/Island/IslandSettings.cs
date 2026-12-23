@@ -37,6 +37,7 @@ namespace StillLyrics
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x001C && m.WParam == IntPtr.Zero && volumeOpen) CloseVolume();
             if (shellMessage != 0 && m.Msg == shellMessage && m.WParam.ToInt64() == 0x8006)
                 OnWindowFlash(m.LParam);
             if (m.Msg == 0x001A) animationsAllowed = ClientAnimationsEnabled();
@@ -151,7 +152,8 @@ namespace StillLyrics
 
         private void UpdatePlaybackCursor(Point local)
         {
-            bool clickable = (OverScale(local) && CanUsePlaybackControls) || (OverCover(local) && shiftHeld());
+            bool clickable = OverSpeaker(local) ||
+                (OverScale(local) && CanUsePlaybackControls) || (OverCover(local) && shiftHeld());
             Cursor = clickable ? Cursors.Hand : Cursors.Default;
         }
 
@@ -175,6 +177,7 @@ namespace StillLyrics
         internal void RefreshVisibility(Point cursor, double now, bool schedule = true)
         {
             if (closed) return;
+            if (volumeOpen && KeepVolume(cursor)) return;
             // Mouse capture owns the gesture, but must not freeze a return already in flight.
             if (dragging || scrubTrack != null || pressedCover != null)
             {
@@ -193,8 +196,8 @@ namespace StillLyrics
             bool collapsedLogo = !View.HoverHide && !compactControlsOpen && compactReveal == 0;
             bool onIsland = inside && !notice.Active && !glassEditorOpen;
             bool shiftOnIsland = onIsland && View.HoverHide && shiftHeld();
-            bool overControl = onIsland && View.ShowTransport &&
-                (collapsedLogo ? transport.Bounds : Rectangle.Union(previous.Bounds, nextSong.Bounds)).Contains(local);
+            bool overControl = onIsland && View.ShowTransport && (!collapsedLogo || transport.Bounds.Contains(local) ||
+                (Math.Abs(local.X-SpeakerX) <= Px(11) && local.Y < transport.Height));
             bool hover = onIsland && View.HoverHide && !shiftOnIsland;
             SetCompactControlsOpen(View.ShowTransport && (shiftOnIsland || (overControl && !hover)));
             if (onIsland) UpdatePlaybackCursor(local);
@@ -298,6 +301,7 @@ namespace StillLyrics
 
         private void ApplyAppearance(bool restore)
         {
+            CloseVolume(true);
             ResetSlide();
             var center = View.X.HasValue && View.Y.HasValue ? new Point(View.X.Value + Px(224), View.Y.Value + Px(42)) : Screen.PrimaryScreen.WorkingArea.Location;
             var screen = string.IsNullOrEmpty(View.DisplayDevice)

@@ -45,7 +45,8 @@ namespace StillLyrics
         internal Lyrics Decode()
         {
             if (decoded != null) return decoded;
-            if (string.IsNullOrWhiteSpace(Ttml)) return decoded = Lyrics.Parse(Lrc, Translation, WordTiming);
+            if (string.IsNullOrWhiteSpace(Ttml))
+                return decoded = Lyrics.Parse(Lrc, Translation, WordTiming, Source == "网易云" || Source == "LRCLIB");
             if (Source == Catalog.SpotifySource)
                 return decoded = Lyrics.ParseTtml(Ttml, Translation, acceptHeader: head => Catalog.ReadSpotifyHeader(head, this));
             return decoded = Lyrics.ParseTtml(Ttml, Translation, Source == "本地" ? null : Id);
@@ -587,7 +588,9 @@ namespace StillLyrics
             token.ThrowIfCancellationRequested();
             // Keep equal matches deterministic regardless of which provider responded first.
             var ranked = Rank(result.Items.OrderBy(e => e.Source == "LRCLIB" ? 0 : 1), track, title, manual).ToList();
-            result.Instrumental = ranked.Count > 0 && ranked.All(e => e.Instrumental) && result.Failures == 0;
+            // A compilation or backing track can be closer in duration than the vocal release.
+            result.Instrumental = result.Failures == 0 && ranked.All(e => e.Instrumental) &&
+                ranked.Any(e => Full(e.Artist, track) && AlbumMatches(e, track));
             result.Items.Clear();
             // Among equally trustworthy exact recordings, prefer a requested timing or translation layer.
             result.Items.AddRange(ranked.Where(e => !e.Instrumental)

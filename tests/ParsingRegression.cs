@@ -13,6 +13,15 @@ namespace StillLyrics
 
         internal static void Run()
         {
+            const string notice = "[00:05.00]纯音乐，请欣赏\n";
+            Check(new Edition { Source = "网易云", Lrc = notice }.Decode().Count == 0 &&
+                new Edition { Source = "网易云", Lrc = "[00:00]\n[00:03]純音樂, 請欣賞。" }.Decode().Count == 0,
+                "A timed instrumental notice is not a synced lyric");
+            Check(new Edition { Source = "网易云", Lrc = notice, WordTiming = "[1000,500](1000,500,0)Song" }
+                .Decode().At(2) == "Song", "A placeholder LRC must not hide valid timed words");
+            Check(new Edition { Source = "本地", Lrc = notice }.Decode().Count == 1 &&
+                new Edition { Source = "网易云", Lrc = notice + "[00:07]Second" }.Decode().Count == 2,
+                "Preserve user imports and real verses containing the same phrase");
             const string repeated = "[1000,500](1000,500,0)OH\r[1500,500](1500,500,0)OH\r[2000,500](2000,500,0)OH";
             foreach (var lrc in new[] { null, "[00:01]OH\n[00:01.5]OH\n[00:02]OH" })
             {

@@ -45,7 +45,7 @@ namespace StillLyrics
         internal void Remember(Playback song, CatalogResult result)
         {
             Forget(song);
-            if (!result.Instrumental && result.Items.Count == 0) return;
+            if (result.Items.Count == 0) return;
             if (recent.Count >= 32) recent.RemoveAt(0);
             recent.Add(new KeyValuePair<Playback, CatalogResult>(song, result));
         }
@@ -66,9 +66,7 @@ namespace StillLyrics
             // an unlabelled session cannot choose between two same-length releases.
             var cached = refresh ? null : recent.FirstOrDefault(x => song.SpotifyId == x.Key.SpotifyId &&
                 MemoryMatch(song, x.Key) &&
-                x.Value.Items.All(e => Catalog.Allowed(song, e)) &&
-                (!x.Value.Instrumental || !Catalog.ValidSpotifyId(song.SpotifyId) ||
-                    x.Value.SpotifyLookupId == song.SpotifyId)).Value;
+                x.Value.Items.All(e => Catalog.Allowed(song, e))).Value;
             if (cached != null)
             {
                 Origin = "内存缓存";

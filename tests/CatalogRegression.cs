@@ -13,7 +13,7 @@ namespace StillLyrics
     {
         private sealed class Fixture : HttpMessageHandler
         {
-            internal bool EmptyNetease, MixedLyrics, LimitLr;
+            internal bool EmptyNetease, MixedLyrics, LimitLr, AlternateAlbum;
             internal int LrQueries, NeteaseQueries, FailedLyrics;
             internal string Agent;
 
@@ -32,6 +32,8 @@ namespace StillLyrics
                 {
                     LrQueries++;
                     Agent = request.Headers.UserAgent.ToString();
+                    if (AlternateAlbum)
+                        return Json("[{'id':'3','trackName':'Test','artistName':'A','albumName':'Other','duration':222,'instrumental':true}]");
                     if (LimitLr)
                     {
                         var response = new HttpResponseMessage((HttpStatusCode)429);
@@ -48,11 +50,16 @@ namespace StillLyrics
                 {
                     NeteaseQueries++;
                     if (EmptyNetease) return Json("{'code':200,'result':{'songs':[]}}");
+                    if (AlternateAlbum)
+                        return Json("{'code':200,'result':{'songs':[" +
+                            "{'id':9,'name':'Test','artists':[{'name':'A'}],'album':{'name':'Other'},'duration':219040}," +
+                            "{'id':1,'name':'Test','artists':[{'name':'A'}],'album':{'name':'Original'},'duration':227207}]}}");
                     return Json("{'code':200,'result':{'songs':[" +
                         "{'id':1,'name':'Test','artists':[{'name':'A'}],'duration':100000}," +
                         "{'id':3,'name':'Broken','duration':'invalid'}," +
                         "{'id':2,'name':'Test','artists':[{'name':'A'}],'duration':101000}]}}");
                 }
+                if (uri.Query.Contains("id=9&")) return Json("{'code':200,'lrc':{'lyric':'[00:05.00]纯音乐，请欣赏'}}");
                 if (uri.Query.Contains("id=1&")) return Json("{'code':200,'lrc':{'lyric':'[00:01]<00:01>First'}}");
                 if (!uri.Query.Contains("id=2&")) throw new NotSupportedException();
                 FailedLyrics++;
@@ -68,6 +75,7 @@ namespace StillLyrics
         internal static void Run()
         {
             CheckShortPlayback();
+            CheckInstrumentalFallback();
             var timed = Lyrics.Parse("[00:00]<00:00>Timed");
             var translated = Lyrics.Parse("[00:00]Text", "[00:00]Translation", null);
             Check(LyricsCoordinator.ImprovesLayers(timed, translated, false, true) &&
@@ -124,6 +132,27 @@ namespace StillLyrics
             Check(Catalog.Rank(choices, song, song.Title).Single() == instrumental &&
                 Catalog.Rank(choices, song, song.Title, true).Contains(vocal),
                 "A manual search may surface vocal alternatives without changing automatic selection");
+        }
+
+        private static void CheckInstrumentalFallback()
+        {
+            var song = new Playback { Title = "Test", Artist = "A", LeadArtist = "A", Album = "Original", Duration = 218 };
+            var handler = new Fixture { AlternateAlbum = true };
+            using (var client = new HttpClient(handler))
+            {
+                var http = new CatalogHttp(client);
+                Func<CatalogResult> find = () => Catalog.Find(song, song.Title, false, false, false,
+                    CancellationToken.None, requests: http).GetAwaiter().GetResult();
+                var result = find();
+                Check(!result.Instrumental && result.Items.Count == 1 && result.Items[0].Id == "1",
+                    "A 219.04s placeholder must yield to the same-album 227.207s vocal for 218s playback");
+                handler.EmptyNetease = true;
+                result = find();
+                Check(!result.Instrumental && result.Items.Count == 0,
+                    "A different album cannot confirm instrumental status");
+                song.Album = "Other";
+                Check(find().Instrumental, "Retain an explicit instrumental indication for the matching release");
+            }
         }
 
         private static void CheckShortPlayback()

@@ -19,6 +19,7 @@ namespace StillLyrics
         private long retryAfter;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private Playback lastDesktop;
+        private long nextAlbumRead;
         internal string Source { get; private set; }
         internal bool Expanded { get; private set; }
         private Task<Playback> pendingBarRead;
@@ -76,18 +77,38 @@ namespace StillLyrics
             catch (AggregateException) { return null; }
         }
 
+        internal static string MatchingAlbum(Playback bar, Playback session)
+        {
+            // The session can lag behind a skip or describe a different Connect device.
+            if (session == null || string.IsNullOrWhiteSpace(session.Album) ||
+                session.Playing != bar.Playing || Math.Abs(session.Position - bar.Position) > 4 ||
+                !MatchesMedia(bar, session.Title, session.Artist, session.Duration)) return null;
+            return session.Album;
+        }
+
         internal async Task<Playback> Read()
         {
             bool expanded = HasExpandedPlayer();
+            bool wasExpanded = Expanded;
             Expanded = expanded;
             Source = "等待播放数据";
             if (expanded)
             {
+                var previous = lastDesktop;
                 lastDesktop = ReadBar();
                 if (lastDesktop != null)
                 {
                     fallback.Reset();
                     Source = "Spotify 播放栏";
+                    // Keep the bar's ID, full credits and clock. Only borrow missing release metadata.
+                    if (wasExpanded && lastDesktop.SameRecording(previous) && lastDesktop.Position >= previous.Position - 2)
+                        lastDesktop.Album = previous.Album;
+                    else nextAlbumRead = 0;
+                    if (lastDesktop.Album == null && clock.ElapsedMilliseconds >= nextAlbumRead)
+                    {
+                        lastDesktop.Album = MatchingAlbum(lastDesktop, await ReadSession(albumOnly: true).ConfigureAwait(false));
+                        nextAlbumRead = clock.ElapsedMilliseconds + 3000;
+                    }
                     return lastDesktop;
                 }
             }
@@ -261,12 +282,12 @@ namespace StillLyrics
             }
         }
 
-        internal async Task<Playback> ReadSession()
+        internal async Task<Playback> ReadSession(bool albumOnly = false)
         {
             if (clock.ElapsedMilliseconds < retryAfter) return null;
             try
             {
-                using (var deadline = new CancellationTokenSource(1800))
+                using (var deadline = new CancellationTokenSource(albumOnly ? 300 : 1800))
                 {
                     if (manager == null) manager = await WindowsOperation.Complete(GlobalSystemMediaTransportControlsSessionManager
                         .RequestAsync(), deadline.Token).ConfigureAwait(false);
@@ -297,7 +318,7 @@ namespace StillLyrics
             catch (Exception)
             {
                 manager = null;
-                retryAfter = clock.ElapsedMilliseconds + 3000;
+                if (!albumOnly) retryAfter = clock.ElapsedMilliseconds + 3000;
                 return null;
             }
         }

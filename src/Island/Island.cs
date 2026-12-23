@@ -653,6 +653,7 @@ namespace StillLyrics
             PaintProgress(g);
             if (View.ShowTransport && !compactControlsOpen)
                 PaintCollapsedTransport(g);
+            PaintSpeaker(g);
             if (noticeExitStart.HasValue) PaintNotice(g, exitCardAge);
             if (slidePixels != 0) g.TranslateTransform(0, slidePixels);
             PaintTopShade(g, ClientRectangle, excludeButtons: true);
@@ -661,6 +662,15 @@ namespace StillLyrics
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            bool speaker = OverSpeaker(e.Location);
+            if (volumeOpen && !speaker) CloseVolume();
+            if (speaker && e.Button == MouseButtons.Left)
+            {
+                pressedSpeaker = true;
+                Capture = true;
+                Invalidate();
+                return;
+            }
             if (e.Button == MouseButtons.Left)
             {
                 if (notice.Active)
@@ -695,6 +705,7 @@ namespace StillLyrics
             base.OnMouseCaptureChanged(e);
             if (Capture) return;
             noticePressed = false;
+            pressedSpeaker = false;
             pressedCover = null;
             CancelScrub();
             if (dragging)
@@ -719,6 +730,15 @@ namespace StillLyrics
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (pressedSpeaker && e.Button == MouseButtons.Left)
+            {
+                pressedSpeaker = false;
+                bool valid = Capture && OverSpeaker(e.Location);
+                Capture = false;
+                Invalidate();
+                if (valid) OpenVolume();
+                return;
+            }
             if (pressedCover != null && e.Button == MouseButtons.Left)
             {
                 bool open = Capture && pressedCover == coverImage && shiftHeld() && OverCover(e.Location);
@@ -757,6 +777,11 @@ namespace StillLyrics
         {
             // Dispose can run without FormClosed when a window has not been shown.
             if (disposing && coordinator != null) coordinator.Cancel();
+            if (disposing)
+            {
+                if (audio != null) audio.Dispose();
+                if (strip != null) strip.Dispose();
+            }
 #if COMPACT_PREVIEW
             if (disposing) ReleasePreview();
 #else
@@ -769,6 +794,7 @@ namespace StillLyrics
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             closed = true;
+            CloseVolume(true);
             CancelRehearsal();
             if (pendingSeek != null) EndSeek(null);
             if (diagnostics != null) diagnostics.Dispose();
