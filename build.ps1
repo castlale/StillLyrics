@@ -26,6 +26,9 @@ $refs += @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dl
 $panel = Join-Path $sourceDir 'Listening/Panel'
 $resources = @('index.html','panel.css','panel.js','art.js','nightfall.png') |
     ForEach-Object { '/resource:' + (Join-Path $panel $_) + ',StillLyrics.Panel.' + $_ }
+$reports = Join-Path $sourceDir 'Listening/Reports/ui'
+$resources += @('index.html','reports.css','reports.js','poster.js','insights.js','encode.js','story.js','motion.js') |
+    ForEach-Object { '/resource:' + (Join-Path $reports $_) + ',StillLyrics.Reports.' + $_ }
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'packaging/AppxManifest.xml'))
 $version = [version]$manifest.Package.Identity.Version
 $metadata = Join-Path ([IO.Path]::GetTempPath()) ('StillLyrics-Version-' + [Guid]::NewGuid().ToString('N') + '.cs')

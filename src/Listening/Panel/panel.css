@@ -25,6 +25,10 @@ nav button[aria-pressed=true]::after,#tabs button[aria-selected=true]::after{con
 nav button:focus-visible,#tabs button:focus-visible,#rows:focus-visible{outline-offset:-3px}
 .tools{gap:5px;position:relative;font-size:13px}
 .tools svg{width:17px;height:17px}
+#reports{color:var(--gold);margin-right:10px}
+#reports:hover{color:#ffe4c0}
+@media(max-width:900px){#save span{display:none}#reports{margin-right:0}}
+@media(max-width:640px){#reports svg{display:none}}
 .tools>button{justify-content:center;min-width:29px;gap:6px}
 .tools i,footer i{height:13px;width:1px;background:var(--hair);margin:0 5px 0 10px}
 #more{margin-right:-6px}

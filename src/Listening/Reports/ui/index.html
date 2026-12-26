@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>听歌报告 · 定格词岛</title>
+  <link rel="stylesheet" href="reports.css">
+  <script defer src="art.js"></script>
+  <script defer src="insights.js"></script>
+  <script defer src="poster.js"></script>
+  <script defer src="story.js"></script>
+  <script defer src="motion.js"></script>
+  <script defer src="encode.js"></script>
+  <script defer src="reports.js"></script>
+</head>
+<body>
+  <header>
+    <h1><svg width="26" height="24" viewBox="0 0 26 24" aria-hidden="true"><path d="M2 11v3m4-7v10m4-14v18m4-16v14m4-10v7m4-5v2"/></svg>听歌报告</h1>
+    <nav aria-label="报告类型">
+      <button data-kind="month" disabled>月报</button>
+      <button data-kind="quarter" disabled>季报</button>
+      <button data-kind="year" disabled>年报</button>
+    </nav>
+    <div class="tools">
+      <select id="period" aria-label="选择有记录的时段" disabled></select>
+      <button id="reload" title="重新读取本机记录" aria-label="重新读取本机记录">
+        <svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v5h-5M16 9a6.5 6.5 0 1 0-.75 5"/></svg>
+      </button>
+    </div>
+  </header>
+  <main hidden>
+    <section class="sheet" aria-label="分享图预览">
+      <div class="pages" role="group" aria-label="选择分享图">
+        <button id="storyCard" aria-pressed="true">音乐故事</button>
+        <button id="review" aria-pressed="false">听歌回顾</button>
+        <button id="insights" aria-pressed="false">深入分析</button>
+      </div>
+      <canvas width="1200" height="1920" id="poster" role="img" aria-label="分享图"></canvas>
+      <div class="playback" id="playback">
+        <button id="play" aria-label="播放故事">播放</button>
+        <input type="range" id="seek" aria-label="故事进度" min="0" max="10" step=".05" value="10">
+        <output id="clock" for="seek">0:10</output>
+      </div>
+    </section>
+    <section class="rail">
+      <div class="analysis">
+        <h2 id="summary"></h2>
+        <p id="coverage"></p>
+        <div id="story"></div>
+        <section id="comparison" hidden aria-label="时段对比"></section>
+        <div id="discoveries"></div>
+        <dl id="leaders"></dl>
+        <details id="breakdown">
+          <summary></summary>
+          <table>
+            <thead><tr><th>月份</th><th>听歌日均</th><th>听得最久的艺人</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p id="basis"></p>
+        </details>
+        <details>
+          <summary>这些数字怎么算？</summary>
+          <p>只使用本机记录和已导入的历史。按播放结束时的本地时间归入自然月、季度和年份，当期统计到今天。空白日期表示没有记录。每条记录计一次播放，可能只听了歌曲的一部分。</p>
+          <p>歌名和艺人署名都相同才合并。不同语言的署名可能分开计数。右侧列出最多 50 项并列榜首。代表曲可从时长前 50 首中自选，不改变榜单。重逢曲从上月无记录、再之前听过且本月跨天播放的歌中按本月时长选取。</p>
+          <p>唱片和月亮的外圈从正上方顺时针表示 24 小时，线越长，累计听得越久。歌曲和艺人开关只影响导出内容与左侧预览，右侧保留完整信息。具体日期开关仅用于故事，回顾和分析保留统计时间。</p>
+          <p>跨天重听指至少两个不同日期播放，同日多次只算一天。跨月指在本期每一个有记录的月都听过。两类歌曲的累计时长均包含首次播放。对比从相邻两期第一天开始，取相同天数，排除尚未结束的今天。遇到整月缺记录时不计算涨幅。变化率按未经舍入的数值计算，每次平均时长四舍五入到秒。</p>
+          <p>季报的每个圆环代表一个月，从正上方的 1 日顺时针读，线越长当天听得越久。年历从周一排到周日，橙色标记超过本期单日最高时长六成的日期。空心圆或灰点表示没有记录。</p>
+        </details>
+      </div>
+      <div class="export">
+        <label id="pick">代表曲<select id="choice" aria-label="选择故事代表曲，按时长列出前五十首"></select></label>
+        <div class="privacy">
+          <label><input id="names" type="checkbox" checked disabled>分享歌名和艺人</label>
+          <label id="datesLabel"><input id="dates" type="checkbox" checked disabled>显示具体日期</label>
+        </div>
+        <div class="actions">
+        <button id="save" disabled><svg width="21" height="21" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v4.5h14V12"/></svg>保存分享图</button>
+        <button id="video" disabled><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3l11 7-11 7z"/></svg>导出短片</button>
+        <button id="cancel" hidden>取消生成</button>
+        </div>
+        <div role="status" id="status"></div>
+      </div>
+    </section>
+  </main>
+  <section id="empty" role="status">正在读取本机记录…</section>
+</body>
+</html>

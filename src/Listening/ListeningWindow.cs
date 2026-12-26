@@ -28,6 +28,25 @@ namespace StillLyrics
         private bool recording, busy, modifying;
         private DateTime today;
 
+        // An owned modeless window stays usable during playback and closes with its parent.
+        private void OpenReports()
+        {
+            var reports = OwnedForms.OfType<ReportWindow>().FirstOrDefault();
+            if (reports == null)
+            {
+                reports = new ReportWindow(history);
+                try { reports.Show(this); }
+                catch { reports.Dispose(); throw; }
+            }
+            if (reports.WindowState == FormWindowState.Minimized) reports.WindowState = FormWindowState.Normal;
+            reports.Activate();
+        }
+
+        private void CloseReports()
+        {
+            foreach (var reports in OwnedForms.OfType<ReportWindow>()) reports.Close();
+        }
+
         internal ListeningWindow(ListeningHistory history, bool recording, Action<bool> toggle)
         {
             this.history = history;
@@ -357,6 +376,7 @@ namespace StillLyrics
                 if (files == null)
                 {
                     await history.ClearAsync();
+                    if (!IsDisposed) CloseReports();
                     message = "统计已清空，记录已关闭。";
                 }
                 else

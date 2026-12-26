@@ -127,6 +127,10 @@ namespace StillLyrics
                 switch (action)
                 {
                     case "read": case "refresh": case "update": break;
+                    case "reports":
+                        OpenReports();
+                        Reply(new { cancel=true });
+                        return;
                     case "record":
                         toggle(recording = !recording);
                         break;
@@ -143,6 +147,7 @@ namespace StillLyrics
                         modifying = true;
                         if (recording) toggle(recording = false);
                         await history.ClearAsync();
+                        if (!IsDisposed) CloseReports();
                         notice = "统计已清空，记录已关闭。";
                         range = -1;
                         break;

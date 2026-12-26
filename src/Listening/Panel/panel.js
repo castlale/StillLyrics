@@ -224,7 +224,7 @@ menu.onkeydown=e=>{
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.tools'))toggle(false)});
 document.addEventListener('focusin',e=>{if(!menu.contains(e.target)&&e.target!==more)toggle(false)});
 $('#info').onclick=()=>{toggle(false,true);$('#help').showModal()};
-for(const a of ['refresh','record','import','clear','save']) $('#'+a).onclick=()=>{if(!menu.hidden)toggle(false,true);request(a)};
+for(const a of ['refresh','record','import','clear','save','reports']) $('#'+a).onclick=()=>{if(!menu.hidden)toggle(false,true);request(a)};
 $('#emptyAction').onclick=()=>!report?request('refresh'):report.period===-1?request(report.recording?'import':'record'):request('read',-1);
 new ResizeObserver(()=>{
   $('table').style.setProperty('--gut',rows.offsetWidth-rows.clientWidth+'px');

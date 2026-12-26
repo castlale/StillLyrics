@@ -90,6 +90,22 @@ namespace StillLyrics
                 }
             }
 
+            if (enable)
+            {
+                Eval(browser, "q('#reports').click()");
+                Until(() => window.OwnedForms.OfType<ReportWindow>().Any(), "open report window");
+                var reports = window.OwnedForms.OfType<ReportWindow>().Single();
+                var view = reports.Controls.OfType<WebView2>().Single();
+                Until(() => view.CoreWebView2 != null && Eval(view,
+                    "q('#storyCard')?.getAttribute('aria-pressed')==='true' && !q('#save').disabled && q('#choice').options.length>=2"),
+                    "story preview from listening panel", 22000);
+                Eval(browser, "q('#reports').click()");
+                Until(() => Eval(browser, "q('main').getAttribute('aria-busy') !== 'true'"), "return from reports");
+                if (window.OwnedForms.OfType<ReportWindow>().Single() != reports)
+                    throw new InvalidOperationException("Duplicate report window");
+                reports.Close();
+                Console.WriteLine("Listening reports: launch, history, story and single-window reuse passed.");
+            }
             Eval(browser, "q('#more').click()");
             if (!Eval(browser, "q('#record').getClientRects().length && q('#record').textContent.includes('" + action + "')"))
                 throw new InvalidOperationException("Missing listening command: " + action);

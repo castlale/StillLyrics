@@ -4,7 +4,9 @@ A compact Spotify lyrics display for Windows with playback controls, optional lo
 
 [Download for Windows x64](https://github.com/castlale/StillLyrics/releases/latest)
 
-Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Select **保存回顾** for a 2160 × 864 PNG of the current period. Listening records stay on this PC. Keep the WebView2 DLLs next to the executable.
+Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Keep the WebView2 DLLs next to the executable. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Listening records stay on this PC.
+
+In **1.5.0**, open **听歌报告** for monthly, quarterly and yearly stories, recaps and insights. Export a 1200 × 1920 PNG or a 10-second silent story video. Track and artist names are shown by default. You can hide them before exporting. Choose **保存横图** for the original 2160 × 864 landscape summary.
 
 <details>
 <summary>简体中文</summary>
@@ -69,7 +71,13 @@ Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or
 
 右键词岛或托盘图标，打开「听歌统计…」。选择今天、近 7 天、近 30 天、今年或全部，查看听歌天数、累计时长、播放次数、歌曲和艺人。歌曲榜与艺人榜按累计时长排列，明细按播放结束时间倒序排列。
 
-月亮外圈从正上方开始，按时间顺序将时长画成一圈刻度。听得越久，线越长。将鼠标移到柱形图上查看对应时间，单击锁定，使用左右方向键移动，按 Esc 返回峰值。选择「保存回顾」可导出 2160 × 864 PNG，包含日期、摘要和时长分布，不含曲名及艺人姓名。
+月亮外圈从正上方开始，按时间顺序将时长画成一圈刻度。听得越久，线越长。将鼠标移到柱形图上查看对应时间，单击锁定，使用左右方向键移动，按 Esc 返回峰值。选择「保存横图」可导出 2160 × 864 PNG，包含日期、摘要和时长分布，不含曲名及艺人姓名。
+
+选择「听歌报告」可查看有记录的自然月、季度和年份。右上角刷新后重新读取本机历史。尚未结束的周期会标明截止日期。跨期比较取两期从第一天开始的相同天数，排除未结束的今天。没有记录的月份不推断为零播放。歌曲按歌名和艺人署名原文分组。
+
+- 「音乐故事」按周期选出代表曲，也能从本期时长前 50 首中自选。故事支持播放、暂停、拖动进度条、重播，系统要求减少动态效果时默认停在完整画面。保存 PNG 时始终使用完整画面。
+- 「听歌回顾」展示时段、日历和排行。「深入分析」解释跨天重听、共同曲目和同期变化。三种页面都能保存 1200 × 1920 PNG。歌曲和艺人默认显示，导出前可取消勾选。故事还可隐藏具体日期。右侧本机详情仍保留名称。
+- 在「音乐故事」点「导出短片」，保持窗口可见，约 10 秒后选择保存位置。短片为 750 × 1200，无声，优先保存为 H.264 MP4，部分运行时改用 WebM。若运行时不支持录制仍可保存图片。短片在本机生成，不读取或录制 Spotify 音频。
 
 首次使用默认关闭记录。通过右上角「…」开始或暂停记录、导入历史或清空数据。关闭统计窗口后仍会继续记录，退出词岛后停止。暂停记录保留已有数据。
 
@@ -150,6 +158,7 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 | 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
 | Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
 | 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) · [回顾面板](src/Listening/Panel) · [交互测试](tests/ListeningPanelRegression.cs) |
+| 月报、季报、年报与本地动态导出 | [听歌报告](src/Listening/Reports) · [计算和导出验证](tests/Reports/README.md) |
 | 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) · [社区词库补查](src/Lyrics/CommunityCatalog.cs) · [补查测试](tests/CommunityRegression.cs) |
 | 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
 
