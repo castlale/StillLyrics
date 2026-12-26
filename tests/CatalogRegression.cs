@@ -79,6 +79,7 @@ namespace StillLyrics
         {
             CheckShortPlayback();
             CheckLiveEpisode();
+            CheckBilingualSingle();
             CheckInstrumentalFallback();
             var timed = Lyrics.Parse("[00:00]<00:00>Timed");
             var translated = Lyrics.Parse("[00:00]Text", "[00:00]Translation", null);
@@ -157,6 +158,53 @@ namespace StillLyrics
                 song.Album = "Other";
                 Check(find().Instrumental, "Retain an explicit instrumental indication for the matching release");
             }
+        }
+
+        private static void CheckBilingualSingle()
+        {
+            var song = new Playback { Title = "夜航Night Flight", Artist = "Singer", LeadArtist = "Singer",
+                Album = "夜航Night Flight", Duration = 201, PlayerMinimized = true };
+            var original = new Edition { Title = "夜航 (越过海面)", Artist = song.Artist, Album = "夜航",
+                Duration = 210.461, Lrc = "[00:17]One\n[03:14]Two" };
+            Func<bool> matched = () => Catalog.Rank(new[] { original }, song, song.Title).Any();
+            Check(matched(), "Recognize a translated single with a different Chinese subtitle");
+            var exact = new Edition { Title = song.Title, Artist = song.Artist, Album = song.Album, Duration = 201 };
+            Check(Catalog.Rank(new[] { original, exact }, song, song.Title).Single() == exact, "Exact recording first");
+            foreach (string variant in new[] { "伴奏", "越过海面伴奏", "粤语版", "合唱版", "现场", "Live", "Remix", "翻唱" })
+            {
+                original.Title = "夜航 (" + variant + ")";
+                Check(!matched(), "Reject alternate recording: " + variant);
+            }
+            original.Title = "夜航";
+            Check(matched(), "Recognize the plain Chinese single title");
+            var late = new Edition { Title = original.Title, Artist = song.Artist, Album = original.Album,
+                Duration = 210, Lrc = "[00:17]One\n[03:28]Two" };
+            Check(!Catalog.Rank(new[] { late }, song, song.Title).Any(), "Check final timestamp after fetching lyrics");
+            song.Album = null;
+            Check(!matched(), "Do not infer a single without release evidence");
+            song.Album = "Other";
+            Check(!matched(), "Do not shorten a bilingual album track");
+            song.Album = song.Title;
+            original.Album = "Another";
+            Check(!matched(), "Different release");
+            original.Album = "夜航";
+            original.Artist = "Singer、Guest";
+            Check(!matched(), "Different credits");
+            original.Artist = song.Artist;
+            original.Duration = 214;
+            Check(!matched(), "Respect the longer-release cap");
+            original.Duration = 210;
+            song.Title = song.Album = "夜航 (Night Flight)";
+            Check(matched(), "Parenthesized English translation on the player");
+            song.Title = song.Album = "夜航Live";
+            Check(!matched(), "An English version label is not a translation");
+            int count = 0;
+            Catalog.SearchSpellings("夜航Night Flight", "Singer", CancellationToken.None, (title, artist) => {
+                count++;
+                Check(title == (count == 1 ? "夜航Night Flight" : "夜航"), "Full name before shorter query");
+                return Task.FromResult(new System.Collections.Generic.List<Edition>());
+            }).GetAwaiter().GetResult();
+            Check(count == 2, "Try the Chinese name once on a miss");
         }
 
         private static void CheckLiveEpisode()

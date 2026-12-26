@@ -183,6 +183,38 @@ namespace StillLyrics
             @"ktv|backing[\s-]*track|tv[\s-]*(?:size|cut)|a[\s-]*cap{1,2}ella|off[\s-]*vocals?|no[\s-]*vocals?|minus[\s-]*one)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        private static readonly Regex JoinedTitle = new Regex(
+            @"^([\u3400-\u9fff]{2,})\s*([A-Za-z][A-Za-z '’-]*[A-Za-z])$");
+        private static readonly Regex ChineseSubtitle = new Regex(
+            @"^([\u3400-\u9fff]{2,})\s*\(([\u3400-\u9fff]{3,})\)$");
+        private static readonly Regex AlternateRecording = new Regex(
+            @"版|伴奏|合唱|对唱|翻唱|现场|清唱|纯音|重制|混音|改编|串烧|语言|粤语|国语|普通话|方言|闽南|演唱会|加速|慢速|片头|片尾|主题曲|插曲");
+
+        private static string ChineseTitle(string simplified)
+        {
+            var match = JoinedTitle.Match(simplified);
+            if (!match.Success) match = BilingualTitle.Match(simplified);
+            return match.Success && !VersionLabel.IsMatch(match.Groups[2].Value)
+                ? match.Groups[1].Value.Trim() : null;
+        }
+
+        // A bilingual single can have a local subtitle in place of its English name.
+        // Require both album names to identify the single. Never shorten arbitrary album tracks.
+        private static bool SameSingle(Edition e, Playback track, string key)
+        {
+            if (e.Instrumental || e.Duration < track.Duration - 6 || e.Duration > track.Duration + 12 ||
+                !Full(e.Artist, track) || Canon(e.Album) != key) return false;
+            if (Canon(e.Title) != key)
+            {
+                var subtitle = ChineseSubtitle.Match(Simplify(e.Title));
+                if (!subtitle.Success || Canon(subtitle.Groups[1].Value) != key ||
+                    AlternateRecording.IsMatch(subtitle.Groups[2].Value)) return false;
+            }
+            // Metadata-only candidates are checked again after downloading their timings.
+            return (e.Lrc == null && e.WordTiming == null && e.Ttml == null) ||
+                (e.Decode().LastVocal > 0 && e.Decode().LastVocal <= track.Duration + 2);
+        }
+
         // Only consider a possible translation after ordinary recording matches fail.
         private static bool TranslatedTitle(Edition e, Playback track, string title)
         {
@@ -276,6 +308,12 @@ namespace StillLyrics
             // An instrumental exact hit must not hide a plausible vocal version in the manual picker.
             if (expected.Length == 0 && (matches.Count == 0 || (manual && matches.All(e => e.Instrumental))))
                 matches.AddRange(candidates.Where(e => TranslatedTitle(e, track, title)));
+            if (matches.Count == 0 && expected.Length == 0 && title == track.Title && track.Duration > 0)
+            {
+                string key = Canon(ChineseTitle(Simplify(title)));
+                if (key.Length >= 2 && (Canon(track.Album) == target || Canon(track.Album) == key))
+                    matches.AddRange(candidates.Where(e => SameSingle(e, track, key)));
+            }
             return matches
                 .OrderBy(e => Math.Abs(e.Duration - track.Duration) > 6)
                 .ThenBy(e => Math.Abs(e.Duration - track.Duration) > 2)
@@ -359,10 +397,11 @@ namespace StillLyrics
             token.ThrowIfCancellationRequested();
             var hits = await search(simpleTitle, simpleArtist).ConfigureAwait(false);
             var soundtrack = SoundtrackTitle.Match(simpleTitle);
-            if (soundtrack.Success && !hits.Any(e => !e.Instrumental))
+            string shorterTitle = soundtrack.Success ? soundtrack.Groups[1].Value.Trim() : ChineseTitle(simpleTitle);
+            if (shorterTitle != null && !hits.Any(e => !e.Instrumental))
             {
                 token.ThrowIfCancellationRequested();
-                var shorter = await search(soundtrack.Groups[1].Value.Trim(), simpleArtist).ConfigureAwait(false);
+                var shorter = await search(shorterTitle, simpleArtist).ConfigureAwait(false);
                 if (shorter.Count > 0) hits = shorter;
             }
             if ((simpleTitle == title && simpleArtist == artist) || hits.Any(e => !e.Instrumental)) return hits;
