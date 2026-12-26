@@ -83,9 +83,11 @@ namespace StillLyrics
             // The same recording may return as LRC, YRC or TTML. Numeric IDs are provider-local.
             switch (version.Source)
             {
-                case "网易云": case "网易云 / AMLL":
+                case "网易云": case "网易云 / AMLL": case Catalog.HubWordSource:
                 case "网易云 / AMLL TTML": case "网易云 / AMLL YRC": return "ncm/" + version.Id;
                 case "LRCLIB": return "lrclib/" + version.Id;
+                case Catalog.HubSource: return "hub/" + version.Id;
+                case Catalog.UnisonSource: return "unison/" + version.Id;
                 case Catalog.SpotifySource: return "spotify/" + version.Id;
                 default: return null;
             }

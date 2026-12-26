@@ -25,6 +25,8 @@ namespace StillLyrics
         public string WordTiming { get; set; }
         public string Ttml { get; set; }
         public bool Instrumental { get; set; }
+        public string HubSpotifyId { get; set; }
+        public UnisonCredit Credit { get; set; }
 
         private Lyrics decoded;
         private string digest;
@@ -46,10 +48,12 @@ namespace StillLyrics
         {
             if (decoded != null) return decoded;
             if (string.IsNullOrWhiteSpace(Ttml))
-                return decoded = Lyrics.Parse(Lrc, Translation, WordTiming, Source == "网易云" || Source == "LRCLIB");
+                return decoded = Lyrics.Parse(Lrc, Translation, WordTiming, Source == "网易云" || Source == "LRCLIB" || Source == Catalog.UnisonSource);
             if (Source == Catalog.SpotifySource)
-                return decoded = Lyrics.ParseTtml(Ttml, Translation, acceptHeader: head => Catalog.ReadSpotifyHeader(head, this));
-            return decoded = Lyrics.ParseTtml(Ttml, Translation, Source == "本地" ? null : Id);
+                return decoded = Lyrics.ParseTtml(Ttml, Translation, acceptHeader: head => Catalog.ReadSpotifyHeader(head, this), catalog: true);
+            return decoded = Lyrics.ParseTtml(Ttml, Translation,
+                Source == "本地" || Source == Catalog.HubSource || Source == Catalog.UnisonSource ? null : Id,
+                catalog: Source != "本地");
         }
     }
 
@@ -59,6 +63,7 @@ namespace StillLyrics
         internal int Failures;
         internal bool Instrumental;
         internal string LrStatus, NeteaseStatus, WordStatus;
+        internal string HubStatus, UnisonStatus;
         internal DateTimeOffset RetryAt;
         internal DateTimeOffset? WordRetryAt;
         internal string SpotifyLookupId;
@@ -205,6 +210,8 @@ namespace StillLyrics
         internal static bool Allowed(Playback track, Edition edition)
         {
             return edition != null && (track.IsExcluded == null || !track.IsExcluded(edition)) &&
+                (edition.Source != UnisonSource || (edition.Credit != null && edition.Credit.Valid)) &&
+                (edition.Source != HubSource || string.IsNullOrEmpty(edition.HubSpotifyId) || edition.HubSpotifyId == track.SpotifyId) &&
                 (edition.Source != SpotifySource || string.IsNullOrEmpty(track.SpotifyId) || edition.Id == track.SpotifyId);
         }
 
@@ -436,15 +443,33 @@ namespace StillLyrics
             using (var budget = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 budget.CancelAfter(TimeSpan.FromSeconds(3));
-                // Both formats share a deadline. A failed host or a cooldown should not trigger another request.
+                // Both formats share a deadline. Never continue to YRC on a failed host or cooldown.
                 foreach (var extension in new[] { ".ttml", ".yrc" })
                 {
-                    var raw = await ReadAmll("ncm-lyrics/" + song.Id + extension, budget.Token, http).ConfigureAwait(false);
-                    if (raw == null) continue;
                     bool ttml = extension == ".ttml";
+                    string raw = null;
+                    bool viaHub = false;
+                    try { raw = await ReadAmll("ncm-lyrics/" + song.Id + extension, budget.Token, http).ConfigureAwait(false); }
+                    catch (HttpRequestException ex)
+                    {
+                        if (!ttml || ex is CatalogCooldown) throw;
+                        viaHub = true;
+                    }
+                    if (viaHub)
+                    {
+                        // Only use the same recording, under the original deadline. A mirror miss remains retryable.
+                        var reply = await Json<HubResponse<HubRow>>(http ?? DefaultHttp,
+                            HubUrl + "get?ncmMusicId=" + song.Id, budget.Token).ConfigureAwait(false);
+                        var row = reply == null || reply.status != 200 ? null : reply.data;
+                        if (row == null || row.format != "ttml" || row.ncmMusicIds == null ||
+                            !row.ncmMusicIds.Contains(song.Id) || string.IsNullOrWhiteSpace(row.lyrics))
+                            throw new HttpRequestException();
+                        raw = row.lyrics;
+                    }
+                    if (raw == null) continue;
                     var rich = new Edition
                     {
-                        Source = ttml ? "网易云 / AMLL TTML" : "网易云 / AMLL YRC",
+                        Source = viaHub ? HubWordSource : ttml ? "网易云 / AMLL TTML" : "网易云 / AMLL YRC",
                         Id = song.Id,
                         Title = song.Title,
                         Aliases = song.Aliases,
@@ -456,6 +481,7 @@ namespace StillLyrics
                         WordTiming = ttml ? null : raw
                     };
                     if (rich.Decode().HasWords) return rich;
+                    if (viaHub) throw new HttpRequestException();
                 }
                 return null;
             }
@@ -467,7 +493,8 @@ namespace StillLyrics
         }
 
         internal static async Task<CatalogResult> Find(Playback track, string title, bool all, bool wantWords, bool wantTranslation,
-            CancellationToken token, IProgress<Edition> preview = null, CatalogHttp requests = null)
+            CancellationToken token, IProgress<Edition> preview = null, CatalogHttp requests = null, bool fallback = true,
+            Edition revalidate = null)
         {
             var http = requests ?? DefaultHttp;
             bool partialLr = false, partialNetease = false;
@@ -478,6 +505,8 @@ namespace StillLyrics
             var result = await Collect(track, title, wantWords || all, wantTranslation, token, preview, lr, netease, http, all).ConfigureAwait(false);
             if (partialLr) { result.LrStatus += "（部分失败）"; result.Failures++; }
             if (partialNetease) { result.NeteaseStatus += "（部分失败）"; result.Failures++; }
+            if (fallback && result.Items.Count == 0)
+                await FindCommunity(track, title, all, result, http, token, revalidate).ConfigureAwait(false);
             return result;
         }
 
@@ -516,6 +545,7 @@ namespace StillLyrics
                         {
                             tryNetease = false;
                             result.WordStatus = rich.Ttml == null ? "已匹配 YRC" : "已匹配 TTML";
+                            if (rich.Source == HubWordSource) result.HubStatus = "已按录音 ID 匹配";
                             result.Items.Add(rich);
                             candidate = rich;
                         }

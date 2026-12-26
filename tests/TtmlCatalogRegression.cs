@@ -28,7 +28,8 @@ namespace StillLyrics
         private sealed class Fixture : HttpMessageHandler
         {
             internal string Xml = Ttml;
-            internal bool MissingYrc, NativeWords, Limited;
+            internal bool MissingYrc, NativeWords, Limited, Transient;
+            internal string MirrorId = Id;
             internal CancellationTokenSource CancelOnTtml;
             internal TaskCompletionSource<HttpResponseMessage> Delayed;
             internal readonly List<string> Requests = new List<string>();
@@ -65,9 +66,21 @@ namespace StillLyrics
                         (NativeWords ? ",'yrc':{'lyric':'" + Yrc + "'}" : "") + "}");
 
                 const string path = "/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/" + Id;
+                if (uri.Host == "api.amllhub.bikonoo.com" && uri.PathAndQuery == "/v1/lyrics/get?ncmMusicId=" + Id)
+                {
+                    Requests.Add("hub");
+                    var json = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new {
+                        status = 200, data = new { ncmMusicIds = new[] { MirrorId }, format = "ttml", lyrics = Xml }
+                    });
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                        Content = new StringContent(json, Encoding.UTF8, "application/json")
+                    });
+                }
                 if (uri.Host == "raw.githubusercontent.com" && uri.AbsolutePath == path + ".ttml")
                 {
                     Requests.Add("ttml");
+                    if (Transient && Requests.Count == 1)
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
                     if (Delayed != null) return Delayed.Task;
                     if (CancelOnTtml != null)
                     {
@@ -124,6 +137,10 @@ namespace StillLyrics
                 line.Highlight(1.25) == 2 && line.Highlight(2.25) == 6 && line.Translation == "译文",
                 "Prefer the matching TTML, including word timing and translation, without a YRC request");
 
+            var transient = new Fixture { Transient = true };
+            Check(transient.Find().Items.First().Source == Catalog.HubWordSource && transient.Requests.SequenceEqual(new[] { "ttml", "hub" }),
+                "Recover from a 503 by recording ID within the original deadline");
+            CheckOriginal(new Fixture { Transient = true, MirrorId = "42" }, new[] { "ttml", "hub" }, "Reject conflicting mirror ID");
             CheckYrcFallback(null, "Missing TTML falls back to YRC");
             CheckYrcFallback("<tt><body>", "Malformed TTML falls back to YRC");
             CheckYrcFallback(Header + "Vocals" + Footer, "Line-only TTML falls back to YRC");

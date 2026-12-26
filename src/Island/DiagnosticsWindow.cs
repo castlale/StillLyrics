@@ -25,7 +25,8 @@ namespace StillLyrics
             rows.Columns.Add("当前状态", 310);
             Controls.Add(rows);
             foreach (string name in new[] { "歌曲", "播放来源", "Spotify 窗口", "最近读取", "当前歌词",
-                "Spotify 歌词", "网易云", "LRCLIB", "AMLL", "自动重试", "显示器", "玻璃处理", "设置文件" })
+                "Spotify 歌词", "网易云", "LRCLIB", "AMLL", "自动重试", "显示器", "玻璃处理", "设置文件",
+                "AMLL Hub 补查", "Unison 补查" })
                 rows.Items.Add(name).SubItems.Add("");
             rows.Resize += (s, e) => rows.Columns[1].Width = Math.Max(140, rows.ClientSize.Width - rows.Columns[0].Width - 4);
             Action update = () =>

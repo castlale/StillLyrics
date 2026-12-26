@@ -25,6 +25,12 @@ Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or
 
 ## 歌词与播放
 
+**1.4.1** 新增 [AMLL Hub](https://amllhub.bikonoo.com/docs/api-native) 和 [Unison](https://github.com/better-lyrics/unison) 补查。离线库仍然优先。原有在线来源找不到可用的同步歌词时，词岛会并行补查，最多再等 5 秒。可以在「歌词诊断…」中分别查看两个来源的结果。
+
+- 按歌名补查时，AMLL Hub 收到查询歌名和候选记录编号。自动匹配核对 Spotify 曲目 ID，或核对歌名、完整歌手和专辑。词库未提供录音时长时，版本列表会标明时长未知。另有一条逐字补查路径，按网易云录音 ID 查逐字文件遇到网络错误时，词岛会在原有 3 秒期限内向 Hub 查询同一个录音 ID，已拿到的逐行歌词照常显示。
+- Unison 收到查询歌名、主唱和曲目时长。匹配后在前奏或尾奏的空白处显示「Lyrics from Unison」与投稿者，可分别点击。启用悬停隐藏时按住 Shift 操作，也可以从「这首歌」打开两条链接。重新匹配时会尝试用已缓存的版本标识验证内容。
+- QQ 音乐、酷狗保留本地导入。已有可用的 LRC、YRC 或 TTML 文件时，打开「这首歌 → 选择并记住歌词版本…」导入。没有接入这两个平台的在线取词，也不直接读取 QRC、KRC。
+
 **1.3.5.4** 修复了部分演唱版在 Spotify 最小化后只显示“纯音乐，请欣赏”的问题。词岛会跳过在线词库和旧缓存中只有这条提示的版本，继续查找同步歌词。Spotify 展开时，词岛也会核对 Windows 播放信息来补全专辑名。无需清空离线库。
 
 **1.3.5.3** 在播放控件展开时显示扬声器。默认按住 Shift 移入词岛，关闭悬停隐藏后也可以移到左侧音波上展开。
@@ -134,7 +140,7 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 | 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
 | Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
 | 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) |
-| 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) |
+| 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) · [社区词库补查](src/Lyrics/CommunityCatalog.cs) · [补查测试](tests/CommunityRegression.cs) |
 | 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
 
 修改功能时，可在 [tests/TimingCheck.cs](tests/TimingCheck.cs) 中补充对应场景，并通过根目录的 [build.ps1](build.ps1) 运行检查。微信通知版的安装脚本和打包清单在 [packaging](packaging)。

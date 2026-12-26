@@ -1109,6 +1109,7 @@ namespace StillLyrics
             ListeningRegression.Run();
             ParsingRegression.Run();
             CatalogRegression.Run();
+            CommunityRegression.Run();
             TtmlRegression.Run();
             TtmlImportRegression.Run();
             TtmlCatalogRegression.Run();
@@ -1549,6 +1550,7 @@ namespace StillLyrics
             if (args.Contains("--online"))
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                CommunityRegression.Online();
                 var prague = new Playback { Title = "布拉格广场 (JOLIN Version)", Artist = "蔡依林", LeadArtist = "蔡依林", Duration = 192 };
                 var pragueResult = Catalog.Find(prague, prague.Title, false, true, true, CancellationToken.None).GetAwaiter().GetResult();
                 var ttml = pragueResult.Items.FirstOrDefault();

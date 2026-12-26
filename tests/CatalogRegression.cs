@@ -28,6 +28,9 @@ namespace StillLyrics
             {
                 token.ThrowIfCancellationRequested();
                 var uri = request.RequestUri;
+                if (uri.Host == "api.amllhub.bikonoo.com") return Json("{'status':200,'data':{'items':[]}}");
+                if (uri.Host == "unison.betterlyrics.org")
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
                 if (uri.Host == "lrclib.net")
                 {
                     LrQueries++;

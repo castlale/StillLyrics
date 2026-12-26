@@ -133,7 +133,8 @@ namespace StillLyrics
                         View.Karaoke && outgoing.Words.Count > 0, lineTransition.OldHighlight);
                     box.Y += travel * (1 - progress);
                 }
-                DrawCurrentPage(g, format, box, text, progress, compactWordTiming);
+                if (displayedCredit == null) DrawCurrentPage(g, format, box, text, progress, compactWordTiming);
+                else DrawCredit(g, format, box, text, progress);
             }
             g.Restore(textClip);
         }

@@ -168,7 +168,7 @@ namespace StillLyrics
         }
 
         internal static Lyrics ParseTtml(string source, string translated = null, string expectedId = null,
-            Func<XElement, bool> acceptHeader = null)
+            Func<XElement, bool> acceptHeader = null, bool catalog = false)
         {
             var result = new Lyrics();
             if (string.IsNullOrWhiteSpace(source) || source.Length > 1024 * 1024) return result;
@@ -226,6 +226,7 @@ namespace StillLyrics
                     if (replace) ordered[line.At] = line;
                 }
             }
+            if (catalog && !HasText(ordered.Values, true)) return result;
             result.lines.AddRange(ordered.Values);
             for (int i = 1; i < result.lines.Count; i++)
             {

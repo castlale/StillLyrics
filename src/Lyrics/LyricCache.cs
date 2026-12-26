@@ -99,7 +99,8 @@ namespace StillLyrics
                     !song.CompatibleAlbum(entry.Album ?? entry.Match.Album)) return null;
                 if (direct != (entry.Match.Source == Catalog.SpotifySource)) return null;
                 if (!entry.Match.Instrumental && entry.Match.Decode().Count > 0 &&
-                    Catalog.Rank(new[] { entry.Match }, song, song.Title).Any()) return entry;
+                    (entry.Match.Source == Catalog.HubSource ? Catalog.HubMatches(entry.Match, song, song.Title, false) :
+                     Catalog.Rank(new[] { entry.Match }, song, song.Title).Any())) return entry;
                 if (entry.Match.Decode().Count == 0) file.Delete();
             }
             catch (Exception) { } // A damaged variant must not mask the other recordings.

@@ -116,7 +116,11 @@ namespace StillLyrics
                                 shown = match;
                                 preview(match);
                             });
-                        found = await Catalog.Find(song, song.Title, false, words, translation, work.Token, progress, requests);
+                        // A forced refresh still contacts the server. Reuse the body only on HTTP 304.
+                        var prior = refresh && keep == null ? await Task.Run(() => disk.Read(song)) : null;
+                        if (active != work) return;
+                        found = await Catalog.Find(song, song.Title, false, words, translation, work.Token, progress, requests,
+                            fallback: keep == null, revalidate: prior);
                     }
                 }
                 catch (Exception)
@@ -205,6 +209,7 @@ namespace StillLyrics
                 if (rich.Source != Catalog.SpotifySource && !ImprovesLayers(saved.Decode(), rich.Decode(), true, translation)) return;
                 var upgraded = new CatalogResult { SpotifyLookupId = cached.SpotifyLookupId,
                     WordStatus = rich.Ttml == null ? "已匹配 YRC" : "已匹配 TTML" };
+                if (rich.Source == Catalog.HubWordSource) upgraded.HubStatus = "已按录音 ID 匹配";
                 upgraded.Items.Add(rich);
                 Origin = "在线查询";
                 Remember(song, upgraded);

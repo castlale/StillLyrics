@@ -449,7 +449,9 @@ namespace StillLyrics
                 report == null ? state : report.LrStatus ?? "未查询",
                 lastResult != null && lastResult.WordStatus != null ? lastResult.WordStatus : state,
                 retry, display, GlassStatus(),
-                choice != null && choice.Pinned != null && !pinned && !IsExcluded(choice.Pinned) ? library.RecoveryStatus + " · 已跳过无效的固定歌词" : library.RecoveryStatus
+                choice != null && choice.Pinned != null && !pinned && !IsExcluded(choice.Pinned) ? library.RecoveryStatus + " · 已跳过无效的固定歌词" : library.RecoveryStatus,
+                report == null ? state : report.HubStatus ?? "无需补查",
+                report == null ? state : report.UnisonStatus ?? "无需补查"
             };
         }
 
@@ -462,6 +464,7 @@ namespace StillLyrics
             Line current = null, next = null;
             double position = 0;
             bool translation = false;
+            displayedCredit = null;
             if (track != null)
             {
                 // A live line can arrive between a catalog preview and the next timed phrase.
@@ -501,6 +504,15 @@ namespace StillLyrics
                     if (current == null) current = lyrics.SecondVoice(position);
 #endif
                     line = current == null || current.Text.Length == 0 ? "♪" : current.Text;
+                    if (edition != null && edition.Source == Catalog.UnisonSource && edition.Credit != null &&
+                        ((current == null || current.Text.Length == 0)
+                            ? position < lyrics.FirstVocal || position >= lyrics.LastVocal
+                            : next == null && double.IsInfinity(current.Until) && position >= current.At + 7 && position >= track.Duration - 4))
+                    {
+                        displayedCredit = edition.Credit;
+                        line = CreditLabel + " · " + displayedCredit.DisplayName;
+                        current = null;
+                    }
                     if (current != null && View.Karaoke)
                         highlight = current.Highlight(position);
                     translation = View.Translation && current != null && !string.IsNullOrWhiteSpace(current.Translation);
@@ -513,6 +525,7 @@ namespace StillLyrics
 
             if (playbackClock.WaitingForTrack(clock.ElapsedMilliseconds))
             {
+                displayedCredit = null;
                 current = next = null;
                 line = "等待 Spotify 更新曲目";
                 sub = "";
@@ -699,6 +712,8 @@ namespace StillLyrics
                     PreviewSeek(e.X);
                     return;
                 }
+                pressedCredit = CreditLink(e.Location);
+                if (pressedCredit != null) { Capture = true; return; }
                 dragging = true;
                 dragOffset = e.Location;
                 Capture = true;
@@ -711,6 +726,7 @@ namespace StillLyrics
             if (Capture) return;
             noticePressed = false;
             pressedSpeaker = false;
+            pressedCredit = null;
             pressedCover = null;
             CancelScrub();
             if (dragging)
@@ -735,6 +751,15 @@ namespace StillLyrics
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (pressedCredit != null && e.Button == MouseButtons.Left)
+            {
+                string link = pressedCredit;
+                pressedCredit = null;
+                bool open = Capture && link == CreditLink(e.Location);
+                Capture = false;
+                if (open) OpenCredit(link);
+                return;
+            }
             if (pressedSpeaker && e.Button == MouseButtons.Left)
             {
                 pressedSpeaker = false;

@@ -123,7 +123,9 @@ namespace StillLyrics
             public override string ToString()
             {
                 var lyric = Entry.Decode();
-                return string.Format("{0}  ·  {1} / {2}  ·  {3:m\\:ss}  ·  {4}{5}{6}", Entry.Source, Entry.Title, Entry.Artist, TimeSpan.FromSeconds(Entry.Duration), Entry.Album, lyric.HasWords ? "  ·  逐字" : "", lyric.HasTranslation ? "  ·  译文" : "");
+                string length = Entry.Source == Catalog.HubSource ? "时长未知" : Entry.Source == Catalog.UnisonSource ?
+                    "按时长检索" : TimeSpan.FromSeconds(Entry.Duration).ToString(@"m\:ss");
+                return string.Format("{0}  ·  {1} / {2}  ·  {3}  ·  {4}{5}{6}", Entry.Source, Entry.Title, Entry.Artist, length, Entry.Album, lyric.HasWords ? "  ·  逐字" : "", lyric.HasTranslation ? "  ·  译文" : "");
             }
         }
 

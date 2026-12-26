@@ -57,6 +57,9 @@ namespace StillLyrics
         public bool HasWords { get; private set; }
         public bool HasTranslation { get; private set; }
 
+        internal double FirstVocal { get; private set; }
+        internal double LastVocal { get; private set; }
+
         internal static string ReadFile(string path)
         {
             const string error = "无法正确读取歌词编码，请将文件另存为 UTF-8 后重试。";
@@ -225,6 +228,10 @@ namespace StillLyrics
                         original.Translation = line.Text;
                 }
 
+            var first = lines.FirstOrDefault(l => l.Text.Length != 0);
+            var last = lines.LastOrDefault(l => l.Text.Length != 0);
+            FirstVocal = first == null ? 0 : first.At;
+            LastVocal = last == null ? 0 : double.IsInfinity(last.Until) ? last.At : last.Until;
             HasWords = lines.Any(x => x.Words.Count > 0);
             HasTranslation = lines.Any(x => !string.IsNullOrWhiteSpace(x.Translation));
             return this;

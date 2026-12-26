@@ -152,7 +152,7 @@ namespace StillLyrics
 
         private void UpdatePlaybackCursor(Point local)
         {
-            bool clickable = OverSpeaker(local) ||
+            bool clickable = OverSpeaker(local) || CreditLink(local) != null ||
                 (OverScale(local) && CanUsePlaybackControls) || (OverCover(local) && shiftHeld());
             Cursor = clickable ? Cursors.Hand : Cursors.Default;
         }
@@ -594,6 +594,14 @@ namespace StillLyrics
             var sourceNote = songMenu.DropDownItems.Add("当前歌词");
             sourceNote.Enabled = false;
             Edition menuEdition = null;
+            var creditSong = songMenu.DropDownItems.Add(CreditLabel, null, (s, e) => {
+                if (CurrentSongMenu && menuEdition == edition && !UsingLive && edition != null && edition.Credit != null)
+                    OpenCredit(edition.Credit.Link(false));
+            });
+            var creditAuthor = songMenu.DropDownItems.Add("投稿者", null, (s, e) => {
+                if (CurrentSongMenu && menuEdition == edition && !UsingLive && edition != null && edition.Credit != null)
+                    OpenCredit(edition.Credit.Link(true));
+            });
             var pinCurrent = songMenu.DropDownItems.Add("记住当前版本", null, (s, e) =>
             {
                 if (CurrentSongMenu && menuEdition != null && !UsingLive)
@@ -659,6 +667,9 @@ namespace StillLyrics
                 exclude.Enabled = !UsingLive && TrackChoice.VersionKey(edition) != null;
                 undo.Enabled = HasExclusions;
                 songMenu.Enabled = CurrentSongMenu;
+                bool credited = !UsingLive && edition != null && edition.Source == Catalog.UnisonSource && edition.Credit != null;
+                creditSong.Visible = creditAuthor.Visible = credited;
+                if (credited) creditAuthor.Text = "投稿者 · " + edition.Credit.DisplayName.Replace("&", "&&");
                 sourceNote.Text = UsingLive ? "Spotify 桌面歌词 · 实时" : edition == null ? "当前没有同步歌词" : edition.Source + (lyrics.HasWords ? " · 逐字" : " · 逐行") + (HasPinnedLyrics ? " · 已记住" : "");
                 offsetMenu.Enabled = !UsingLive;
                 pinCurrent.Enabled = !UsingLive && edition != null;

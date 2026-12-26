@@ -142,12 +142,28 @@ namespace StillLyrics
             if (dragging || moving || Location != old) throw new InvalidOperationException("Drag survived capture loss");
             CheckTtmlUpgrade(http);
             CheckLiveLibrary(http);
+            CheckCommunityCredit();
             CheckVersionRules();
             CheckCompactMotion();
             View.HidePaused = true;
             SetIdle();
             RefreshVisibility(Point.Empty);
             if (Visible) throw new InvalidOperationException("Capture loss must restore idle hiding");
+        }
+
+        private void CheckCommunityCredit()
+        {
+            var previous = edition;
+            var credit = new UnisonCredit { VideoId = "ABCDEFGHIJK", KeyId = new string('a', 64), DisplayName = "Tester" };
+            Use(new Edition { Source = Catalog.UnisonSource, Credit = credit, Lrc = "[00:40]Test" });
+            Refresh();
+            Func<RectangleF, Point> center = r => Point.Round(new PointF(r.Left + r.Width / 2, r.Top + r.Height / 2));
+            if (displayedCredit != credit || CreditLink(center(songLink)) != credit.Link(false) ||
+                CreditLink(center(authorLink)) != credit.Link(true))
+                throw new InvalidOperationException("Unison song and contributor links must be separately clickable");
+            Use(previous);
+            if (CreditLink(center(songLink)) != null) throw new InvalidOperationException("Stale credit link");
+            Console.WriteLine("Unison credit placement, link targets and dismissal passed.");
         }
 
         private void CheckLiveLibrary(OfflineCatalog http)
@@ -276,8 +292,15 @@ namespace StillLyrics
                 throw new InvalidOperationException("Old lyrics must appear before a deferred TTML upgrade");
             fallbackAfter = 0;
             CheckLyricsSource();
-            if (lastLine != "Saved" || http.Requests != requests + 1 || coordinator.Busy || legacy.NeedsWordLookup)
-                throw new InvalidOperationException("Offline TTML update should keep the line and not loop");
+            long deadline = clock.ElapsedMilliseconds + 2000;
+            while (coordinator.Busy && clock.ElapsedMilliseconds < deadline)
+            {
+                if (lastLine != "Saved") throw new InvalidOperationException("Lost cached lyrics during 503 retry");
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            if (lastLine != "Saved" || http.Requests != requests + 2 || coordinator.Busy || legacy.NeedsWordLookup)
+                throw new InvalidOperationException("Offline TTML update should check the mirror once and keep the line");
         }
     }
 }
