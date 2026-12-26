@@ -25,6 +25,8 @@ Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or
 
 ## 歌词与播放
 
+**1.4.3** 改进了综艺现场版的歌词匹配。曲名都标注 Live，且节目、年份或季别信息、期数和主唱一致时，可以识别「第6期 (Live)」与「第六期」这样的写法。Spotify 只提供主唱时，可考虑词库中多列一位合作歌手的版本。此项补查只接受比播放时长短至多 2 秒或长至多 12 秒的录音，末句不能超出播放时长 2 秒。仍按播放器进度换行，重播优先读离线库。
+
 **1.4.1** 新增 [AMLL Hub](https://amllhub.bikonoo.com/docs/api-native) 和 [Unison](https://github.com/better-lyrics/unison) 补查。离线库仍然优先。原有在线来源找不到可用的同步歌词时，词岛会并行补查，最多再等 5 秒。可以在「歌词诊断…」中分别查看两个来源的结果。
 
 - 按歌名补查时，AMLL Hub 收到查询歌名和候选记录编号。自动匹配核对 Spotify 曲目 ID，或核对歌名、完整歌手和专辑。词库未提供录音时长时，版本列表会标明时长未知。另有一条逐字补查路径，按网易云录音 ID 查逐字文件遇到网络错误时，词岛会在原有 3 秒期限内向 Hub 查询同一个录音 ID，已拿到的逐行歌词照常显示。

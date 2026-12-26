@@ -78,6 +78,7 @@ namespace StillLyrics
         internal static void Run()
         {
             CheckShortPlayback();
+            CheckLiveEpisode();
             CheckInstrumentalFallback();
             var timed = Lyrics.Parse("[00:00]<00:00>Timed");
             var translated = Lyrics.Parse("[00:00]Text", "[00:00]Translation", null);
@@ -156,6 +157,46 @@ namespace StillLyrics
                 song.Album = "Other";
                 Check(find().Instrumental, "Retain an explicit instrumental indication for the matching release");
             }
+        }
+
+        private static void CheckLiveEpisode()
+        {
+            var song = new Playback { Title = "Test - Live", Artist = "Singer", LeadArtist = "Singer",
+                Album = "Show 2026 第6期 (Live)", Duration = 262, PlayerMinimized = true };
+            var duet = new Edition { Title = "Test (Live)", Artist = "Singer、Guest",
+                Album = "Show 2026 第六期", Duration = 271, Lrc = "[00:17]First\n[03:18]Second\n[04:21.67]End" };
+            Func<bool> matched = () => Catalog.Rank(new[] { duet }, song, song.Title).Any();
+            Check(matched(), "Live episode: Spotify may omit a guest, spell out the episode differently and end early");
+            var late = new Edition { Title = duet.Title, Artist = duet.Artist, Album = duet.Album, Duration = 271,
+                Lrc = "[00:17]First\n[04:29]End" };
+            Check(!Catalog.Rank(new[] { late }, song, song.Title).Any(), "Reject a vocal extending past playback");
+            song.Album = "Show 2026 第12期 (Live)";
+            duet.Album = "Show 2026 第十二期";
+            Check(matched(), "Recognize two-digit episode numbers");
+            song.Album = "Show 2026 第6期 (Live)";
+            duet.Album = "Show 2026 第六期";
+            var closer = new Edition { Title = song.Title, Artist = song.Artist, Album = song.Album, Duration = 262 };
+            Check(Catalog.Rank(new[] { duet, closer }, song, song.Title).First() == closer, "Prefer an ordinary exact match");
+            foreach (var album in new[] { null, "Show 2026 第七期", "Show 2025 第六期", "Show 2026 第六期 Remix" })
+            {
+                duet.Album = album;
+                Check(!matched(), "Require the same show, season and episode");
+            }
+            duet.Album = "Show 2026 第六期";
+            duet.Title = "Test";
+            Check(!matched(), "Reject a studio version");
+            duet.Title = "Test (Live)";
+            duet.Artist = "Other、Singer";
+            Check(!matched(), "Reject a different lead");
+            duet.Artist = "Singer、Guest";
+            song.Artist = "Singer、Other";
+            Check(!matched(), "Do not override an explicit guest");
+            song.Artist = "Singer";
+            duet.Duration = 275;
+            Check(!matched(), "Keep the 12 second cap");
+            duet.Duration = 271;
+            duet.Instrumental = true;
+            Check(!matched(), "Do not infer an instrumental from partial credits");
         }
 
         private static void CheckShortPlayback()

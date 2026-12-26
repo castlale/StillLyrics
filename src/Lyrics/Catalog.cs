@@ -207,6 +207,44 @@ namespace StillLyrics
                 AlbumMatches(e, track) && Canon(track.Album).Length > 0;
         }
 
+        private static readonly Regex LiveSuffix = new Regex(@"(?:-\s*live|\(live\))\s*$", RegexOptions.IgnoreCase);
+        private static readonly Regex Episode = new Regex(
+            @"^(.+?)\s*第\s*([1-9][0-9]?|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])\s*期\s*(?:\(live\))?\s*$",
+            RegexOptions.IgnoreCase);
+
+        private static string EpisodeKey(string album)
+        {
+            var match = Episode.Match(Simplify(album));
+            if (!match.Success) return null;
+            string show = Canon(match.Groups[1].Value), number = match.Groups[2].Value;
+            if (show.Length == 0) return null;
+            const string digits = "零一二三四五六七八九";
+            int value;
+            if (!int.TryParse(number, out value))
+            {
+                var parts = number.Split('十');
+                value = parts.Length == 1 ? digits.IndexOf(number[0]) :
+                    (parts[0].Length == 0 ? 1 : digits.IndexOf(parts[0][0])) * 10 +
+                    (parts[1].Length == 0 ? 0 : digits.IndexOf(parts[1][0]));
+            }
+            return show + "/" + value;
+        }
+
+        // A media session may list only the lead for a live TV duet. Never drop a known guest.
+        private static bool LiveEpisodeMatch(Edition e, Playback track, string episode)
+        {
+            if (episode == null || e.Instrumental || e.Duration < track.Duration - 2 || e.Duration > track.Duration + 12 ||
+                !LiveSuffix.IsMatch(Simplify(e.Title)) || Canon(e.Title) != Canon(track.Title) ||
+                EpisodeKey(e.Album) != episode) return false;
+            // NetEase ranks metadata before fetching lyrics, then ranks the timed record again.
+            if ((e.Lrc != null || e.WordTiming != null || e.Ttml != null) && e.Decode().LastVocal > track.Duration + 2)
+                return false;
+            if (Full(e.Artist, track)) return true;
+            var credits = Regex.Split(e.Artist ?? "", @"\s*[,;&/、，]\s*");
+            return credits.Length == 2 && ArtistKey(credits[0]).Length > 0 && ArtistKey(credits[1]).Length > 0 &&
+                ArtistKey(track.Artist) == ArtistKey(track.LeadArtist) && ArtistKey(credits[0]) == ArtistKey(track.LeadArtist);
+        }
+
         internal static bool Allowed(Playback track, Edition edition)
         {
             return edition != null && (track.IsExcluded == null || !track.IsExcluded(edition)) &&
@@ -222,11 +260,13 @@ namespace StillLyrics
             string expected = GuestCredit.Match(Simplify(title)).Groups[1].Value;
             bool requireGuest = expected.Length > 0 && (manual || title != track.Title);
             if (expected.Length == 0) expected = GuestCredit.Match(Simplify(track.Title)).Groups[1].Value;
+            string episode = title == track.Title && track.Duration > 0 && expected.Length == 0 &&
+                !string.IsNullOrWhiteSpace(track.LeadArtist) && LiveSuffix.IsMatch(Simplify(title)) ? EpisodeKey(track.Album) : null;
             var candidates = editions.Where(e => Allowed(track, e)).ToList();
             var matches = candidates.Where(e => CompatibleGuests(e, track, expected) &&
                 (!requireGuest || GuestCredit.IsMatch(Simplify(e.Title)) ||
                     ArtistKey(track.LeadArtist + "、" + expected) == ArtistKey(e.Artist)) &&
-                (SoundtrackMatch(e, track, soundtrack) ||
+                (SoundtrackMatch(e, track, soundtrack) || LiveEpisodeMatch(e, track, episode) ||
                 ((SearchTitle(e.Title) == target || (e.Aliases != null &&
                     e.Aliases.Any(alias => SearchTitle(e.Title + " (" + alias + ")") == target))) &&
                 (Full(e.Artist, track) || ArtistKey(e.Artist) == ArtistKey(track.LeadArtist) ||
