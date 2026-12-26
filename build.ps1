@@ -1,10 +1,13 @@
 param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'bin'), [switch]$Check, [switch]$WindowCheck, [switch]$OnlineCheck, [switch]$WeChatEdition, [switch]$FrostCheck, [string]$MakeAppx, [switch]$FrameCheck,
-    [switch]$CompactPreview, [string]$PackagePath = (Join-Path $PSScriptRoot 'StillLyrics.WeChatEdition.msix'))
+    [switch]$CompactPreview, [string]$PackagePath = (Join-Path $PSScriptRoot 'StillLyrics.WeChatEdition.msix'), [string]$WebView2Package)
 $ErrorActionPreference = 'Stop'
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $outDir = $OutputDirectory
 if ($WeChatEdition -and !$PSBoundParameters.ContainsKey('OutputDirectory')) { $outDir = Join-Path $PSScriptRoot 'WeChatEdition' }
 [void](New-Item -ItemType Directory -Force -Path $outDir)
+$outDir = (Resolve-Path -LiteralPath $outDir).Path
+. (Join-Path $PSScriptRoot 'packaging/WebView2.ps1')
+Restore-StillLyricsWebView2 -Destination $outDir -PackagePath $WebView2Package
 $sourceDir = Join-Path $PSScriptRoot 'src'
 $sources = (Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Filter '*.cs' | Sort-Object Name, FullName).FullName
 if ($CompactPreview) {
@@ -18,13 +21,18 @@ $refs += @('System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runt
     ForEach-Object { '/reference:' + (Join-Path $fx $_) }
 $refs += @('Windows.Foundation.winmd','Windows.Media.winmd','Windows.Storage.winmd','Windows.UI.winmd','Windows.ApplicationModel.winmd') |
     ForEach-Object { '/reference:' + (Join-Path "$env:WINDIR\System32\WinMetadata" $_) }
+$refs += @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll') |
+    ForEach-Object { '/reference:' + (Join-Path $outDir $_) }
+$panel = Join-Path $sourceDir 'Listening/Panel'
+$resources = @('index.html','panel.css','panel.js','art.js','nightfall.png') |
+    ForEach-Object { '/resource:' + (Join-Path $panel $_) + ',StillLyrics.Panel.' + $_ }
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'packaging/AppxManifest.xml'))
 $version = [version]$manifest.Package.Identity.Version
 $metadata = Join-Path ([IO.Path]::GetTempPath()) ('StillLyrics-Version-' + [Guid]::NewGuid().ToString('N') + '.cs')
 $versionAttribute = '[assembly: System.Reflection.AssemblyVersion("' + $version + '")]'
 try {
     [IO.File]::WriteAllText($metadata, $versionAttribute)
-    & (Join-Path $fx 'csc.exe') /nologo /optimize+ /utf8output /codepage:65001 /target:winexe /platform:x64 ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + (Join-Path $outDir 'StillLyrics.exe')) @refs @sources $metadata
+    & (Join-Path $fx 'csc.exe') /nologo /optimize+ /utf8output /codepage:65001 /target:winexe /platform:x64 ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + (Join-Path $outDir 'StillLyrics.exe')) @refs @resources @sources $metadata
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 } finally { if (Test-Path -LiteralPath $metadata) { Remove-Item -LiteralPath $metadata } }
 if ($WeChatEdition) {
@@ -51,11 +59,12 @@ if ($WeChatEdition) {
     }
 }
 if ($Check -or $WindowCheck -or $OnlineCheck -or $FrostCheck -or $FrameCheck) {
-    $testExe = Join-Path ([IO.Path]::GetTempPath()) ('StillLyricsCheck-' + [Guid]::NewGuid().ToString('N') + '.exe')
+    # Run beside the DLLs, then remove the test executable before creating the MSIX.
+    $testExe = Join-Path $outDir ('StillLyricsCheck-' + [Guid]::NewGuid().ToString('N') + '.exe')
     try {
         $tests = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -File -Filter '*.cs' | Sort-Object Name).FullName
         [IO.File]::WriteAllText($metadata, $versionAttribute)
-        & (Join-Path $fx 'csc.exe') /nologo /optimize+ /codepage:65001 /target:exe /platform:x64 /main:StillLyrics.TimingCheck ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + $testExe) @refs @sources @tests $metadata
+        & (Join-Path $fx 'csc.exe') /nologo /optimize+ /codepage:65001 /target:exe /platform:x64 /main:StillLyrics.TimingCheck ("/win32manifest:" + (Join-Path $sourceDir 'app.manifest')) ("/out:" + $testExe) @refs @resources @sources @tests $metadata
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
         & (Join-Path $PSScriptRoot 'tests\LauncherRegression.ps1')
         $options = @()

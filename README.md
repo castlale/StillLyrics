@@ -4,7 +4,7 @@ A compact Spotify lyrics display for Windows with playback controls, optional lo
 
 [Download for Windows x64](https://github.com/castlale/StillLyrics/releases/latest)
 
-Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **开始记录** to enable it or **导入 Spotify 历史…** to import Spotify streaming history JSON files. Listening records stay on this PC.
+Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Select **保存回顾** for a 2160 × 864 PNG of the current period. Listening records stay on this PC. Keep the WebView2 DLLs next to the executable.
 
 <details>
 <summary>简体中文</summary>
@@ -61,13 +61,19 @@ Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or
 
 玻璃背景静止约 0.65 秒后切回低频探测。在超过 60 Hz 的显示器上，单个不透明窗口覆盖整个取样区且画面比对通过时，词岛直接读取该窗口对应的小块区域，诊断中显示「窗口」。多个窗口交叠、画面不符或窗口不支持时会使用 Windows 合成画面，显示「合成」。背景静止时新帧数可以降到 0。取样仅在本机内存处理，不保存背景图像。屏幕刷新率、背景程序更新速度和取样路径都会影响实际帧数。
 
-## 本地听歌统计 · 1.4.0
+## 听歌回顾 · 1.4.2
 
-右键词岛或托盘图标，打开「听歌统计…」。首次使用时点「开始记录」，关闭统计窗口后仍会记录，退出词岛后停止。点「暂停记录」会保留已有数据。选择今天、近 7 天、近 30 天、今年或全部，查看时长趋势、歌曲榜、艺人榜和播放明细。鼠标放在柱形图上可以查看对应时段。
+右键词岛或托盘图标，打开「听歌统计…」。选择今天、近 7 天、近 30 天、今年或全部，查看听歌天数、累计时长、播放次数、歌曲和艺人。歌曲榜与艺人榜按累计时长排列，明细按播放结束时间倒序排列。
+
+月亮外圈从正上方开始，按时间顺序将时长画成一圈刻度。听得越久，线越长。将鼠标移到柱形图上查看对应时间，单击锁定，使用左右方向键移动，按 Esc 返回峰值。选择「保存回顾」可导出 2160 × 864 PNG，包含日期、摘要和时长分布，不含曲名及艺人姓名。
+
+首次使用默认关闭记录。通过右上角「…」开始或暂停记录、导入历史或清空数据。关闭统计窗口后仍会继续记录，退出词岛后停止。暂停记录保留已有数据。
+
+面板使用 Microsoft Edge WebView2 运行时。请完整解压程序及相邻 DLL。若本机缺少运行时，应用会使用原生统计窗口，仍可管理历史和查看榜单。
 
 - 计时跟随词岛读到的 Spotify 播放状态和进度，按本机时区的播放结束日期归类，按曲名与主艺人汇总。统计次数指记录到正时长的播放，暂停恢复沿用同一条。时长是采样估计，短暂试听、拖动、源切换与系统休眠会造成误差。手机单独播放且电脑未同步时无法记录。
-- 点「导入 Spotify 历史…」，选择解压后的 `StreamingHistory_music_*.json` 或扩展音频播放历史 JSON，可多选。单文件上限 32 MiB，每批最多 128 个文件、128 MiB、30 万条。仅导入有效的音乐记录，忽略零时长和播客。反复导入同一份数据不会重复累计。匹配到的重叠播放采用 Spotify 时长，分钟精度、不同语言的曲名和密集重播可能影响匹配。
-- 统计保存在 `%LOCALAPPDATA%\StillLyrics\ListeningHistory`，包含曲名、艺人、时间、时长和记录标识，未经加密。统计模块不上传数据。「清空…」需要确认，会关闭记录并移除本地统计与导入副本，保留原始文件和歌词库。
+- 点「… → 导入 Spotify 历史…」，选择解压后的 `StreamingHistory_music_*.json` 或扩展音频播放历史 JSON，可多选。单文件上限 32 MiB，每批最多 128 个文件、128 MiB、30 万条。仅导入有效的音乐记录，忽略零时长和播客。反复导入同一份数据不会重复累计。匹配到的重叠播放采用 Spotify 时长，分钟精度、不同语言的曲名和密集重播可能影响匹配。
+- 统计保存在 `%LOCALAPPDATA%\StillLyrics\ListeningHistory`，包含曲名、艺人、时间、时长和记录标识，未经加密。统计模块不上传数据。「清空听歌记录…」需要确认，会关闭记录并移除本地统计与导入副本，保留原始文件和歌词库。
 
 ## 微信提醒
 
@@ -107,7 +113,7 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 
 ## 从源码构建
 
-项目使用 C#、Windows Forms 和 .NET Framework。请在 x64 Windows 上打开 PowerShell，进入仓库根目录。构建脚本使用系统的 .NET Framework 编译器和 Windows 元数据。
+项目使用 C#、Windows Forms 和 .NET Framework。请在 x64 Windows 上打开 PowerShell，进入仓库根目录。构建脚本使用系统的 .NET Framework 编译器和 Windows 元数据。首次运行会从 NuGet 下载并校验 Microsoft.Web.WebView2 1.0.4402.50，缓存到 `dist/sdk`。离线构建可用 `-WebView2Package` 指定同版本的 .nupkg 文件。发行包附 SDK 的许可和声明。
 
 ```powershell
 .\build.ps1 -Check
@@ -139,7 +145,7 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 | 词岛布局、歌词换行、鼠标交互和动效 | [src/Island](src/Island) |
 | 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
 | Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
-| 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) |
+| 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) · [回顾面板](src/Listening/Panel) · [交互测试](tests/ListeningPanelRegression.cs) |
 | 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) · [社区词库补查](src/Lyrics/CommunityCatalog.cs) · [补查测试](tests/CommunityRegression.cs) |
 | 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
 

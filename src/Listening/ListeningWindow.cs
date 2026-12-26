@@ -2,22 +2,23 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace StillLyrics
 {
-    internal sealed class ListeningWindow : Form
+    internal sealed partial class ListeningWindow : Form
     {
         private readonly ListeningHistory history;
         private readonly Action<bool> toggle;
-        private readonly ListeningChart chart = new ListeningChart();
-        private readonly DataGridView grid = new DataGridView();
+        private ListeningChart chart;
+        private DataGridView grid;
         private readonly Timer refresh = new Timer { Interval = 3000 };
-        private readonly Label dates = new Label(), status = new Label();
-        private readonly Button record, import, clear;
-        private readonly Button[] periods, tabs;
-        private readonly Font heading, normal;
+        private Label dates, status;
+        private Button record, import, clear;
+        private Button[] periods, tabs;
+        private Font heading, normal;
         private static readonly int[] Ranges = { 1, 7, 30, 0, -1 };
         private static readonly Color Surface = Color.FromArgb(27, 31, 34);
         private static readonly Color ControlColor = Color.FromArgb(43, 50, 53);
@@ -34,9 +35,37 @@ namespace StillLyrics
             this.recording = recording;
             Text = "听歌统计 · 定格词岛";
             StartPosition = FormStartPosition.CenterScreen;
+            ShowIcon = false;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = Color.FromArgb(10, 23, 41);
+            using (var g = CreateGraphics())
+            {
+                var scale = g.DpiX / 96d;
+                var screen = Screen.FromControl(this).WorkingArea;
+                MinimumSize = new Size((int)(604*scale), (int)(480*scale));
+                ClientSize = new Size(Math.Min((int)(924*scale), screen.Width-50),
+                                      Math.Min((int)(704*scale), screen.Height-65));
+            }
+            Shown += OpenPanel;
+            FormClosing += (s, e) =>
+            {
+                if (modifying && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+            };
+        }
+
+        // Retain every history operation on systems without a working WebView2 runtime.
+        private void UseNativeWindow()
+        {
+            if (IsDisposed || Disposing || chart != null) return;
+            refresh.Stop();
+            refresh.Tick -= CheckRevision;
+            foreach (Control child in Controls.Cast<Control>().ToArray()) child.Dispose();
+            chart = new ListeningChart();
+            grid = new DataGridView();
+            dates = new Label();
+            status = new Label();
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ShowIcon = false;
             BackColor = Surface;
             ForeColor = Color.FromArgb(242, 247, 245);
             normal = new Font("Microsoft YaHei UI", 9.5f);
@@ -74,15 +103,12 @@ namespace StillLyrics
             ConfigureTable();
             Controls.AddRange(new Control[] { chart, dates, grid, status });
             SetButtons();
-            Shown += (s, e) => { Reload(null); refresh.Start(); };
+            Reload(null);
+            refresh.Start();
             refresh.Tick += (s, e) =>
             {
                 if (busy || WindowState == FormWindowState.Minimized) return;
                 if (revision != history.Revision || today != DateTime.Today) Reload(null);
-            };
-            FormClosing += (s, e) =>
-            {
-                if (modifying && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
             };
         }
 
@@ -283,21 +309,38 @@ namespace StillLyrics
             }
         }
 
-        private async void Import(object sender, EventArgs e)
+        private string[] ChooseHistory()
         {
             using (var dialog = new OpenFileDialog { Filter = "Spotify 播放历史 (*.json)|*.json",
                 Title = "选择已解压的 Spotify 音乐播放历史 JSON 文件（可多选）", Multiselect = true })
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK || IsDisposed) return;
-                await ChangeHistory(dialog.FileNames);
+                dialog.RestoreDirectory = true;
+                return dialog.ShowDialog(this) == DialogResult.OK && !IsDisposed ? dialog.FileNames : null;
             }
+        }
+
+        private static string ImportNotice(int count)
+        {
+            return count == 0 ? "没有新增记录，请确认文件包含音乐播放历史。" :
+                "已导入 " + count.ToString("N0") + " 条原始记录，统计中已合并匹配的重叠播放。";
+        }
+
+        private async void Import(object sender, EventArgs e)
+        {
+            var files = ChooseHistory();
+            if (files != null) await ChangeHistory(files);
+        }
+
+        private bool ConfirmClear()
+        {
+            return MessageBox.Show(this, "将关闭记录并清空全部本机统计和已导入的历史。原始 Spotify 文件与歌词库会保留。此操作无法撤销。",
+                "清空听歌统计？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+                == DialogResult.Yes && !IsDisposed;
         }
 
         private async void ClearHistory(object sender, EventArgs e)
         {
-            if (MessageBox.Show(this, "将关闭记录并清空全部本机统计和已导入的历史。原始 Spotify 文件与歌词库会保留。此操作无法撤销。",
-                "清空听歌统计？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
-                != DialogResult.Yes || IsDisposed) return;
+            if (!ConfirmClear()) return;
             if (recording) toggle(recording = false);
             await ChangeHistory(null);
         }
@@ -319,8 +362,7 @@ namespace StillLyrics
                 else
                 {
                     int count = await history.ImportAsync(files);
-                    message = count == 0 ? "没有新增记录，请确认文件包含音乐播放历史。" :
-                        "已导入 " + count.ToString("N0") + " 条原始记录，统计中已合并匹配的重叠播放。";
+                    message = ImportNotice(count);
                 }
                 period = 4;
             }
@@ -337,8 +379,8 @@ namespace StillLyrics
             if (disposing)
             {
                 refresh.Dispose();
-                heading.Dispose();
-                normal.Dispose();
+                if (heading != null) heading.Dispose();
+                if (normal != null) normal.Dispose();
             }
             base.Dispose(disposing);
         }

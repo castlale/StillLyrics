@@ -20,19 +20,26 @@ namespace StillLyrics
                     var command = island.menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "听歌统计…");
                     if (island.tray.ContextMenuStrip != island.menu || island.ContextMenuStrip != island.menu)
                         throw new InvalidOperationException("Listening menu must be shared with the tray");
-                    command.PerformClick();
-                    var view = island.listeningWindow;
-                    command.PerformClick();
-                    if (view == null || !view.Visible || island.listeningWindow != view)
-                        throw new InvalidOperationException("Statistics must reuse an independent window");
-                    view.Controls.OfType<Button>().Single(b => b.Text == "开始记录").PerformClick();
-                    if (!Library.Load(path).View.RecordListening) throw new InvalidOperationException("Enable recording");
-                    view.Close();
-                    command.PerformClick();
-                    if (view == island.listeningWindow) throw new InvalidOperationException("Reopen closed statistics");
-                    island.listeningWindow.Controls.OfType<Button>().Single(b => b.Text == "暂停记录").PerformClick();
-                    island.listeningWindow.Close();
-                    if (Library.Load(path).View.RecordListening) throw new InvalidOperationException("Disable recording");
+                    ListeningPanelRegression.Seed(island.listening, root);
+                    try
+                    {
+                        command.PerformClick();
+                        var view = island.listeningWindow;
+                        command.PerformClick();
+                        if (view == null || !view.Visible || island.listeningWindow != view)
+                            throw new InvalidOperationException("Statistics must reuse an independent window");
+                        ListeningPanelRegression.Exercise(view, true);
+                        if (!Library.Load(path).View.RecordListening) throw new InvalidOperationException("Enable recording");
+                        view.Close();
+                        command.PerformClick();
+                        if (view == island.listeningWindow) throw new InvalidOperationException("Reopen closed statistics");
+                        ListeningPanelRegression.Exercise(island.listeningWindow, false);
+                        if (Library.Load(path).View.RecordListening) throw new InvalidOperationException("Disable recording");
+                    }
+                    finally
+                    {
+                        if (island.listeningWindow != null) island.listeningWindow.Dispose();
+                    }
                 }
                 Console.WriteLine("Listening menu, single window, reopen and recording preference passed.");
             }
@@ -49,6 +56,7 @@ namespace StillLyrics
 
         internal static void Run()
         {
+            ListeningReportRegression.Run();
             // The offline runner may already have a Windows Forms synchronization context.
             Task.Run((Func<Task>)Exercise).GetAwaiter().GetResult();
             Console.WriteLine("Listening history: recording, checkpoints, restart, import, overlap, ranges, reset passed.");

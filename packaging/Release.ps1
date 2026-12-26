@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$MakeAppx,
     [switch]$DesktopChecks,
-    [switch]$OnlineCheck
+    [switch]$OnlineCheck,
+    [string]$WebView2Package
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
@@ -15,19 +16,15 @@ $bundle = Join-Path $stage 'bundle'
 $package = Join-Path $bundle 'StillLyrics.WeChatEdition.msix'
 $output = Join-Path $dist ("StillLyrics-" + $label + "-Windows-x64.zip")
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-function Get-ReleaseDigest([string]$FilePath) {
-    $stream = [IO.File]::OpenRead($FilePath)
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
-    finally { $stream.Dispose(); $sha.Dispose() }
-}
+. (Join-Path $PSScriptRoot 'WebView2.ps1')
+$portableFiles = @('StillLyrics.exe') + $webView2Files.Keys
 try {
     [void][IO.Directory]::CreateDirectory((Join-Path $bundle 'packaging'))
     [void][IO.Directory]::CreateDirectory((Join-Path $bundle 'WeChatEdition'))
-    & (Join-Path $project 'build.ps1') -OutputDirectory $app -WeChatEdition -MakeAppx $MakeAppx -PackagePath $package -Check -WindowCheck:$DesktopChecks -FrameCheck:$DesktopChecks -FrostCheck:$DesktopChecks -OnlineCheck:$OnlineCheck
+    & (Join-Path $project 'build.ps1') -OutputDirectory $app -WeChatEdition -MakeAppx $MakeAppx -PackagePath $package -WebView2Package $WebView2Package -Check -WindowCheck:$DesktopChecks -FrameCheck:$DesktopChecks -FrostCheck:$DesktopChecks -OnlineCheck:$OnlineCheck
     $exe = Join-Path $app 'StillLyrics.exe'
     if ([Reflection.AssemblyName]::GetAssemblyName($exe).Version -ne $version) { throw 'Executable version mismatch.' }
-    Copy-Item -LiteralPath $exe -Destination $bundle
+    foreach ($file in $portableFiles) { Copy-Item -LiteralPath (Join-Path $app $file) -Destination $bundle }
     Copy-Item -LiteralPath (Join-Path $app 'AppxManifest.xml') -Destination (Join-Path $bundle 'WeChatEdition')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'StartRegistered.ps1') -Destination (Join-Path $bundle 'packaging')
     foreach ($file in @('README.md','LICENSE')) { Copy-Item -LiteralPath (Join-Path $project $file) -Destination $bundle }
@@ -37,18 +34,19 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory($bundle, $zip)
     $check = Join-Path $stage 'verify'
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $check)
-    if ((Get-ReleaseDigest $launcher) -ne (Get-ReleaseDigest (Join-Path $check 'LaunchStillLyrics.cmd'))) { throw 'Launcher mismatch.' }
+    if ((Get-StillLyricsDigest $launcher) -ne (Get-StillLyricsDigest (Join-Path $check 'LaunchStillLyrics.cmd'))) { throw 'Launcher mismatch.' }
     $unpacked = Join-Path $stage 'msix'
     [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $check 'StillLyrics.WeChatEdition.msix'), $unpacked)
-    foreach ($file in @('StillLyrics.exe','AppxManifest.xml')) {
-        $expected = Get-ReleaseDigest (Join-Path $app $file)
-        if ((Get-ReleaseDigest (Join-Path $unpacked $file)) -ne $expected) { throw "MSIX mismatch: $file" }
+    foreach ($file in $portableFiles + 'AppxManifest.xml') {
+        $expected = Get-StillLyricsDigest (Join-Path $app $file)
+        if ((Get-StillLyricsDigest (Join-Path $unpacked $file)) -ne $expected) { throw "MSIX mismatch: $file" }
+        $portableRoot = if ($file -eq 'AppxManifest.xml') { Join-Path $check 'WeChatEdition' } else { $check }
+        if ((Get-StillLyricsDigest (Join-Path $portableRoot $file)) -ne $expected) { throw "Portable mismatch: $file" }
     }
-    if ((Get-ReleaseDigest $exe) -ne (Get-ReleaseDigest (Join-Path $check 'StillLyrics.exe'))) { throw 'Portable executable mismatch.' }
     if (Test-Path -LiteralPath $output) { [IO.File]::Replace($zip, $output, (Join-Path $stage 'previous.zip')) }
     else { [IO.File]::Move($zip, $output) }
     Write-Output $output
-    Write-Output (Get-ReleaseDigest $output)
+    Write-Output (Get-StillLyricsDigest $output)
 } finally {
     if (Test-Path -LiteralPath $stage) {
         $resolved = (Resolve-Path -LiteralPath $stage).Path
