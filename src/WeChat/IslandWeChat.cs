@@ -246,7 +246,7 @@ namespace StillLyrics
             }
             catch (Exception ex)
             {
-                if (!closed) MessageBox.Show(this, "授权失败（" + ex.HResult.ToString("X8") + "）。请使用“启动微信通知版.cmd”启动注册版。", "微信提醒");
+                if (!closed) MessageBox.Show(this, "授权失败（" + ex.HResult.ToString("X8") + "）。请使用“LaunchStillLyrics.cmd”启动注册版。", "微信提醒");
             }
             finally { requesting = false; }
         }

@@ -1103,6 +1103,10 @@ namespace StillLyrics
             Application.SetCompatibleTextRenderingDefault(false);
             NoticeRegression.Run();
             PlaybackRegression.Run();
+            ListeningTrackerRegression.Run();
+            ListeningStoreRegression.Run();
+            SpotifyHistoryRegression.Run();
+            ListeningRegression.Run();
             ParsingRegression.Run();
             CatalogRegression.Run();
             TtmlRegression.Run();
@@ -1326,6 +1330,7 @@ namespace StillLyrics
 
             if (args.Contains("--window"))
             {
+                Island.CheckListeningMenu();
                 Island.CheckSongActions();
                 Island.CheckRehearsal();
                 using (var island = new Island(new Library(), path)) island.CheckBackgroundLyrics();

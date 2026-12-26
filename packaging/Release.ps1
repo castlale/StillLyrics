@@ -31,13 +31,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $app 'AppxManifest.xml') -Destination (Join-Path $bundle 'WeChatEdition')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'StartRegistered.ps1') -Destination (Join-Path $bundle 'packaging')
     foreach ($file in @('README.md','LICENSE')) { Copy-Item -LiteralPath (Join-Path $project $file) -Destination $bundle }
-    $launcher = @(Get-ChildItem -LiteralPath $project -Filter '*.cmd' -File)
-    if ($launcher.Count -ne 1) { throw 'Expected one launcher.' }
-    Copy-Item -LiteralPath $launcher[0].FullName -Destination $bundle
+    $launcher = Join-Path $project 'LaunchStillLyrics.cmd'
+    Copy-Item -LiteralPath $launcher -Destination $bundle
     $zip = Join-Path $stage 'release.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($bundle, $zip)
     $check = Join-Path $stage 'verify'
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $check)
+    if ((Get-ReleaseDigest $launcher) -ne (Get-ReleaseDigest (Join-Path $check 'LaunchStillLyrics.cmd'))) { throw 'Launcher mismatch.' }
     $unpacked = Join-Path $stage 'msix'
     [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $check 'StillLyrics.WeChatEdition.msix'), $unpacked)
     foreach ($file in @('StillLyrics.exe','AppxManifest.xml')) {

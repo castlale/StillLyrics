@@ -1,8 +1,10 @@
 # StillLyrics
 
-A compact Spotify lyrics display for Windows with playback controls and WeChat notification cues.
+A compact Spotify lyrics display for Windows with playback controls, optional local listening history and WeChat notification cues.
 
 [Download for Windows x64](https://github.com/castlale/StillLyrics/releases/latest)
+
+Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **开始记录** to enable it or **导入 Spotify 历史…** to import Spotify streaming history JSON files. Listening records stay on this PC.
 
 <details>
 <summary>简体中文</summary>
@@ -18,7 +20,7 @@ A compact Spotify lyrics display for Windows with playback controls and WeChat n
 发布包适用于 **Windows 11 x64，系统内部版本 22621 或更高**。歌词功能配合 Windows 版 Spotify 使用，微信提醒配合桌面微信使用。
 
 1. 取得 Windows x64 发布包。如已运行旧版，先在其托盘菜单选择「退出定格词岛」。
-2. 完整解压 ZIP，双击 `启动微信通知版.cmd`。使用免安装版时直接运行包内的 `StillLyrics.exe`。首次安装未签名的 MSIX 时，Windows 会请求管理员权限。如果 PowerShell 提示下载的脚本未签名，可在核对下载来源后，打开 ZIP 的「属性」，勾选「解除锁定」，再重新解压。
+2. 完整解压 ZIP，双击 `LaunchStillLyrics.cmd`。使用免安装版时直接运行包内的 `StillLyrics.exe`。首次安装未签名的 MSIX 时，Windows 会请求管理员权限。如果 PowerShell 提示下载的脚本未签名，可在核对下载来源后，打开 ZIP 的「属性」，勾选「解除锁定」，再重新解压。
 3. 在 Spotify 播放一首歌。右键词岛或托盘图标可打开菜单；想先看微信提醒效果，可选「微信提醒 → 试播一条提醒」。
 
 ## 歌词与播放
@@ -52,6 +54,14 @@ A compact Spotify lyrics display for Windows with playback controls and WeChat n
 | 排查切歌和歌词问题 | 右键托盘图标 →「歌词诊断…」。可查看当前曲目、播放数据来源、最近成功读取的时间、各词库查询结果和重试倒计时。「玻璃处理」显示取样路径、每秒实际绘制的新背景帧数和最近一次处理耗时。 |
 
 玻璃背景静止约 0.65 秒后切回低频探测。在超过 60 Hz 的显示器上，单个不透明窗口覆盖整个取样区且画面比对通过时，词岛直接读取该窗口对应的小块区域，诊断中显示「窗口」。多个窗口交叠、画面不符或窗口不支持时会使用 Windows 合成画面，显示「合成」。背景静止时新帧数可以降到 0。取样仅在本机内存处理，不保存背景图像。屏幕刷新率、背景程序更新速度和取样路径都会影响实际帧数。
+
+## 本地听歌统计 · 1.4.0
+
+右键词岛或托盘图标，打开「听歌统计…」。首次使用时点「开始记录」，关闭统计窗口后仍会记录，退出词岛后停止。点「暂停记录」会保留已有数据。选择今天、近 7 天、近 30 天、今年或全部，查看时长趋势、歌曲榜、艺人榜和播放明细。鼠标放在柱形图上可以查看对应时段。
+
+- 计时跟随词岛读到的 Spotify 播放状态和进度，按本机时区的播放结束日期归类，按曲名与主艺人汇总。统计次数指记录到正时长的播放，暂停恢复沿用同一条。时长是采样估计，短暂试听、拖动、源切换与系统休眠会造成误差。手机单独播放且电脑未同步时无法记录。
+- 点「导入 Spotify 历史…」，选择解压后的 `StreamingHistory_music_*.json` 或扩展音频播放历史 JSON，可多选。单文件上限 32 MiB，每批最多 128 个文件、128 MiB、30 万条。仅导入有效的音乐记录，忽略零时长和播客。反复导入同一份数据不会重复累计。匹配到的重叠播放采用 Spotify 时长，分钟精度、不同语言的曲名和密集重播可能影响匹配。
+- 统计保存在 `%LOCALAPPDATA%\StillLyrics\ListeningHistory`，包含曲名、艺人、时间、时长和记录标识，未经加密。统计模块不上传数据。「清空…」需要确认，会关闭记录并移除本地统计与导入副本，保留原始文件和歌词库。
 
 ## 微信提醒
 
@@ -123,6 +133,7 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 | 词岛布局、歌词换行、鼠标交互和动效 | [src/Island](src/Island) |
 | 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
 | Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
+| 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) |
 | 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) |
 | 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
 

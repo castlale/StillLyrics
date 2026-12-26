@@ -14,6 +14,8 @@ namespace StillLyrics
     {
         private readonly BackgroundPlayback reader = new BackgroundPlayback();
         private DiagnosticsWindow diagnostics;
+        private readonly ListeningHistory listening;
+        private ListeningWindow listeningWindow;
         private CatalogResult lastResult;
         private string spotifyState;
         private long lastReadAt;
@@ -84,6 +86,7 @@ namespace StillLyrics
             this.library = library;
             settingsPath = path;
             coordinator = new LyricsCoordinator(Path.Combine(Path.GetDirectoryName(path), "LyricsCache"));
+            listening = new ListeningHistory(Path.Combine(Path.GetDirectoryName(path), "ListeningHistory"));
             Text = "定格词岛";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -172,6 +175,7 @@ namespace StillLyrics
         {
             lastReadAt = clock.ElapsedMilliseconds;
             misses = 0;
+            if (View.RecordListening) listening.Observe(latest, lastReadAt, DateTime.UtcNow);
             ObserveSeek(latest);
             playbackClock.Observe(latest, clock.ElapsedMilliseconds);
             track = latest;
@@ -202,6 +206,7 @@ namespace StillLyrics
 
         private void SetIdle()
         {
+            listening.Stop();
             InvalidateSongMenu();
             ObserveSeek(null);
             ClearLive();
@@ -777,6 +782,7 @@ namespace StillLyrics
         {
             // Dispose can run without FormClosed when a window has not been shown.
             if (disposing && coordinator != null) coordinator.Cancel();
+            if (disposing && listening != null) listening.Dispose();
             if (disposing)
             {
                 if (audio != null) audio.Dispose();
@@ -798,6 +804,8 @@ namespace StillLyrics
             CancelRehearsal();
             if (pendingSeek != null) EndSeek(null);
             if (diagnostics != null) diagnostics.Dispose();
+            if (listeningWindow != null) listeningWindow.Dispose();
+            listening.Dispose();
             animationGeneration++;
             if (glassSampler != null) { glassSampler.Dispose(); glassSampler = null; }
             ReleaseBackdrop();

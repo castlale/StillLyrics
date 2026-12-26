@@ -13,6 +13,7 @@ namespace StillLyrics
         public bool WeChatAlerts { get; set; }
         public bool WeChatSystemNotifications { get; set; }
         public bool WeChatPreview { get; set; }
+        public bool RecordListening { get; set; }
         public bool DockTop { get; set; }
         public bool HidePaused { get; set; }
         public bool HideFullscreen { get; set; }
@@ -125,6 +126,7 @@ namespace StillLyrics
             if (!restored) data = new Library();
             data.RecoveryStatus = restored ? "已恢复上一份设置" : "设置损坏，已使用默认值";
             // An older backup may predate the user's decision to hide message previews.
+            if (restored) data.View.RecordListening = false;
             if (restored && data.View.WeChatPreview)
             {
                 data.View.WeChatPreview = false;

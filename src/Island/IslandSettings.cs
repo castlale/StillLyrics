@@ -625,6 +625,20 @@ namespace StillLyrics
             offsetMenu.DropDownItems.Add("歌词提前 0.25 秒", null, (s, e) => Offset(250));
             offsetMenu.DropDownItems.Add("歌词延后 0.25 秒", null, (s, e) => Offset(-250));
             offsetMenu.DropDownItems.Add("恢复原时间", null, (s, e) => Offset(0));
+            menu.Items.Add("听歌统计…", null, (s, e) =>
+            {
+                if (listeningWindow == null || listeningWindow.IsDisposed)
+                    listeningWindow = new ListeningWindow(listening, View.RecordListening, enabled =>
+                    {
+                        if (!enabled) listening.Stop();
+                        View.RecordListening = enabled;
+                        Save();
+                    });
+                if (!listeningWindow.Visible) listeningWindow.Show();
+                if (listeningWindow.WindowState == FormWindowState.Minimized)
+                    listeningWindow.WindowState = FormWindowState.Normal;
+                listeningWindow.Activate();
+            });
             menu.Items.Add("歌词诊断…", null, (s, e) =>
             {
                 if (diagnostics == null || diagnostics.IsDisposed)
