@@ -57,13 +57,21 @@ namespace StillLyrics
             }
         }
 
+        internal Dictionary<string, string[]> Periods()
+        {
+            return new Dictionary<string, string[]> {
+                { "month", months.Keys.OrderByDescending(k => k, StringComparer.Ordinal).ToArray() },
+                { "quarter", quarters.Keys.OrderByDescending(k => k, StringComparer.Ordinal).ToArray() },
+                { "year", years.Keys.OrderByDescending(k => k, StringComparer.Ordinal).ToArray() }
+            };
+        }
+
         internal string Catalog()
         {
+            var keys = Periods();
             return new JavaScriptSerializer().Serialize(new {
                 today = Date(today),
-                month = months.Keys.OrderByDescending(k => k, StringComparer.Ordinal),
-                quarter = quarters.Keys.OrderByDescending(k => k, StringComparer.Ordinal),
-                year = years.Keys.OrderByDescending(k => k, StringComparer.Ordinal)
+                month = keys["month"], quarter = keys["quarter"], year = keys["year"]
             });
         }
 

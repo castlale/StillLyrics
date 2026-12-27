@@ -33,8 +33,15 @@ namespace StillLyrics
             if (!DiagnosticsSnapshot()[9].Contains("秒后")) throw new InvalidOperationException("Retry countdown missing");
             var command = menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "歌词诊断…");
             command.PerformClick();
-            if (!diagnostics.Visible || diagnostics.Controls.OfType<ListView>().Single().Items[0].SubItems[1].Text != "第一首 / A")
+            var details = diagnostics.Controls.OfType<ListView>().Single();
+            if (!diagnostics.Visible || details.Items[0].SubItems[1].Text != "第一首 / A" ||
+                !details.ShowItemToolTips || details.Items[0].ToolTipText != "第一首 / A")
                 throw new InvalidOperationException("Diagnostics menu and song details");
+            diagnostics.WindowState = FormWindowState.Minimized;
+            command.PerformClick();
+            if (diagnostics.WindowState != FormWindowState.Normal ||
+                diagnostics.Controls.OfType<ListView>().Single() != details)
+                throw new InvalidOperationException("Reopen the same diagnostics window from the tray");
             diagnostics.Close();
             if (retrySeconds != 5 || !lastLine.Contains("自动重试") || fallbackAfter <= clock.ElapsedMilliseconds)
                 throw new InvalidOperationException("Transient failure should wait before retry");
@@ -250,6 +257,9 @@ namespace StillLyrics
                         var sliders = panel.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName);
                         var transmission = sliders["中央透景"];
                         var bend = sliders["两侧折射"];
+                        if (panel.AutoScaleMode != AutoScaleMode.Dpi || !panel.KeyPreview ||
+                            transmission.Bottom > bend.Top || sliders.Values.Any(t => !panel.ClientRectangle.Contains(t.Bounds)))
+                            throw new InvalidOperationException("native glass controls are clipped or overlap");
                         int x = middle + Px(28), clean = Height - Px(4);
                         if (step == 0) { transmission.Value = 0; bend.Value = 0; }
                         if (step == 1) { flat = screenPixel(x, clean); transmission.Value = 100; }
@@ -1331,6 +1341,7 @@ namespace StillLyrics
 
             if (args.Contains("--window"))
             {
+                ListeningPanelRegression.CheckFramePainting();
                 Island.CheckListeningMenu();
                 Island.CheckSongActions();
                 Island.CheckRehearsal();
@@ -1390,6 +1401,7 @@ namespace StillLyrics
                     Check(island.Visible && island.VisibilityInFixture > 0 && island.VisibilityInFixture < 1, "visible return");
                     island.RefreshVisibility(buttonPoint, 2000);
                     Check(island.Visible && island.Opacity > 0.99 && island.Bounds == bounds, "transport stays reachable with hover hiding enabled");
+                    Check(island.ContextMenuStrip.RenderMode == ToolStripRenderMode.System, "system menu rendering");
                     var look = island.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "词岛外观");
                     var glass = look.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "毛玻璃 · 透出后方窗口");
                     glass.PerformClick();
@@ -1533,9 +1545,11 @@ namespace StillLyrics
                 using (var picker = new VersionPicker(sample, true, true))
                 {
                     Check(picker.ActiveControl is TextBox, "keyboard starts in the song search field");
-                    Check(picker.AcceptButton is Button && picker.CancelButton is Button, "Enter and Escape actions");
-                    var list = picker.Controls[0].Controls.OfType<ListBox>().Single();
-                    Check(list.TabStop && !string.IsNullOrEmpty(list.AccessibleName), "keyboard-accessible version list");
+                    Check(picker.AutoScaleMode == AutoScaleMode.Dpi && picker.CancelButton is Button &&
+                        ((Button)picker.AcceptButton).Text == "查询歌词", "DPI-aware picker, Enter searches and Escape cancels");
+                    var list = picker.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<ListBox>().Single();
+                    Check(list.TabStop && list.HorizontalScrollbar && !string.IsNullOrEmpty(list.AccessibleName),
+                        "keyboard-accessible version list with long names");
                 }
             }
 

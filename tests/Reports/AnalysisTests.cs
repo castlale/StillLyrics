@@ -50,7 +50,13 @@ namespace StillLyrics
                 rows.Add(Entry(jan, "Track" + n, "Artist" + n, 10));
                 rows.Add(Entry(jan.AddMonths(1), "Track" + n, "Artist" + n, 20));
             }
-            var data = Parse(new ReportAnalysis(rows, jan.AddMonths(2)).Report("2024-Q1"));
+            var json = new ReportAnalysis(rows, jan.AddMonths(2)).Report("2024-Q1");
+            var data = Parse(json);
+            var native = new ReportDescription(json);
+            Check(native.Leaders.Length == 204 && native.Leaders[50][1].Contains("另有 5 项") &&
+                native.ChoiceKeys.Length == 51 && native.ChoiceKeys.Last() == "49", "native bounded ties and choices");
+            Check(native.Breakdown.Length == 3 && native.Breakdown[2][2] == "无记录" &&
+                native.Summary("story", "49").Contains("Track49"), "native quiet month and custom track");
             foreach (string field in new[] { "topPlays", "topDays", "topTime", "topArtist" })
             {
                 var best = (Fields)data[field];
@@ -94,6 +100,12 @@ namespace StillLyrics
             };
             var history = new ReportAnalysis(rows, today);
             var monthly = Parse(history.Report("2024-03"));
+            var native = new ReportDescription(history.Report("2024-03"));
+            Check(native.ChoiceKeys[0] == "" && native.ChoiceKeys[1] == "again" &&
+                native.Summary("story", "again").Contains("A《Return》"), "native reunion selection");
+            Check(native.Breakdown.Length == 7 && native.BreakdownHeaders[0] == "星期" &&
+                native.Summary("insights", "").Contains("和上个月比") && native.TotalsLine.Contains("6 次播放"),
+                "native weekday rows, comparison and coverage");
             Check((string)monthly["first"] == "2024-03-02" && (string)monthly["last"] == "2024-03-05" &&
                 (bool)monthly["ongoing"] && (int)monthly["playCount"] == 6, "record extent distinct from selected period");
             Check(!(bool)Parse(history.Report("2024-02"))["ongoing"] &&

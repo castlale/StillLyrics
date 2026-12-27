@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace StillLyrics
 {
-    internal sealed class VersionPicker : Form
+    internal sealed class VersionPicker : NativeFrame
     {
         private readonly TextBox query = new TextBox();
         private readonly ListBox versions = new ListBox();
@@ -22,91 +22,97 @@ namespace StillLyrics
             this.item = item;
             this.words = words;
             this.translation = translation;
+            SuspendLayout();
             Text = "选择歌词版本 · " + item.Title;
             StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Microsoft YaHei UI", 9);
-            ClientSize = new Size(580, 315);
-            MinimumSize = new Size(460, 300);
+            Font = SystemFonts.MessageBoxFont;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Size = new Size(640, 396);
+            MinimumSize = new Size(460, 346);
+            ShowIcon = false;
             TopMost = true;
             var panel = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(12),
+                Padding = new Padding(7, 12, 7, 7),
                 ColumnCount = 2,
                 RowCount = 5
             };
             panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-            foreach (int height in new[]
-            {
-                28,
-                34,
-                0,
-                30,
-                36
-            }
-
-            )
-                panel.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (int i = 0; i < panel.RowCount; i++)
+                panel.RowStyles.Add(i == 2 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
             var label = new Label
             {
                 Text = "输入曲名、别名，或粘贴 Spotify 曲目链接、URI 或 ID",
+                AutoSize = true,
+                Margin = new Padding(3, 0, 3, 5),
                 Dock = DockStyle.Fill
             };
             panel.Controls.Add(label, 0, 0);
             panel.SetColumnSpan(label, 2);
-            query.Dock = DockStyle.Fill;
+            query.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             query.Text = item.Title;
             query.AccessibleName = label.Text;
+            query.TabIndex = 0;
             panel.Controls.Add(query, 0, 1);
             var find = new Button
             {
                 Text = "查询歌词",
+                TabIndex = 1,
+                AutoSize = true,
+                MinimumSize = new Size(90, 29),
+                UseVisualStyleBackColor = true,
                 Dock = DockStyle.Fill
             };
             panel.Controls.Add(find, 1, 1);
             versions.Dock = DockStyle.Fill;
+            versions.TabIndex = 2;
+            versions.IntegralHeight = false;
             versions.HorizontalScrollbar = true;
             versions.AccessibleName = "候选歌词版本";
             panel.Controls.Add(versions, 0, 2);
             panel.SetColumnSpan(versions, 2);
             status.Dock = DockStyle.Fill;
+            status.Margin = new Padding(3, 5, 3, 5);
+            status.MinimumSize = new Size(0, 21);
+            status.TextAlign = ContentAlignment.MiddleLeft;
+            status.UseMnemonic = false;
             status.AutoEllipsis = true;
             panel.Controls.Add(status, 0, 3);
             panel.SetColumnSpan(status, 2);
             select.Text = "记住此版本";
-            select.Dock = DockStyle.Fill;
+            select.TabIndex = 3;
+            select.AutoSize = true;
+            select.MinimumSize = new Size(108, 30);
+            select.UseVisualStyleBackColor = true;
+            select.Anchor = AnchorStyles.Right;
             select.Enabled = false;
-            panel.Controls.Add(select, 1, 4);
+            panel.Controls.Add(select, 0, 4);
             var cancel = new Button
             {
                 Text = "取消",
-                Dock = DockStyle.Right,
+                TabIndex = 4,
+                AutoSize = true,
+                MinimumSize = new Size(90, 30),
+                UseVisualStyleBackColor = true,
+                Dock = DockStyle.Fill,
                 DialogResult = DialogResult.Cancel
             };
-            panel.Controls.Add(cancel, 0, 4);
+            panel.Controls.Add(cancel, 1, 4);
             Controls.Add(panel);
+            PaddingChanged += (s, e) => FrameHeader(Padding.Top, BackColor, Padding.Top / 36.0, Text);
+            Padding = new Padding(5, 36, 5, 5);
             CancelButton = cancel;
-            AcceptButton = select;
+            AcceptButton = find;
+            ResumeLayout();
             ActiveControl = query;
             find.Click += (s, e) => Search();
-            query.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    Search();
-                }
-            };
+            // Enter in the search box should never confirm a previous result.
+            query.Enter += (s, e) => AcceptButton = find;
+            query.Leave += (s, e) => AcceptButton = select;
             versions.SelectedIndexChanged += (s, e) => select.Enabled = versions.SelectedItem != null;
-            versions.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    Accept();
-                }
-            };
             select.Click += (s, e) => Accept();
             versions.DoubleClick += (s, e) => Accept();
             Shown += (s, e) => Search();

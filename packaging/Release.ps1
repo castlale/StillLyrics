@@ -1,8 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$MakeAppx,
     [switch]$DesktopChecks,
-    [switch]$OnlineCheck,
-    [string]$WebView2Package
+    [switch]$OnlineCheck
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
@@ -16,12 +15,14 @@ $bundle = Join-Path $stage 'bundle'
 $package = Join-Path $bundle 'StillLyrics.WeChatEdition.msix'
 $output = Join-Path $dist ("StillLyrics-" + $label + "-Windows-x64.zip")
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-. (Join-Path $PSScriptRoot 'WebView2.ps1')
-$portableFiles = @('StillLyrics.exe') + $webView2Files.Keys
+function Get-StillLyricsDigest([string]$FilePath) {
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $FilePath).Hash
+}
+$portableFiles = @('StillLyrics.exe')
 try {
     [void][IO.Directory]::CreateDirectory((Join-Path $bundle 'packaging'))
     [void][IO.Directory]::CreateDirectory((Join-Path $bundle 'WeChatEdition'))
-    & (Join-Path $project 'build.ps1') -OutputDirectory $app -WeChatEdition -MakeAppx $MakeAppx -PackagePath $package -WebView2Package $WebView2Package -Check -WindowCheck:$DesktopChecks -FrameCheck:$DesktopChecks -FrostCheck:$DesktopChecks -OnlineCheck:$OnlineCheck
+    & (Join-Path $project 'build.ps1') -OutputDirectory $app -WeChatEdition -MakeAppx $MakeAppx -PackagePath $package -Check -WindowCheck:$DesktopChecks -FrameCheck:$DesktopChecks -FrostCheck:$DesktopChecks -OnlineCheck:$OnlineCheck
     $exe = Join-Path $app 'StillLyrics.exe'
     if ([Reflection.AssemblyName]::GetAssemblyName($exe).Version -ne $version) { throw 'Executable version mismatch.' }
     foreach ($file in $portableFiles) { Copy-Item -LiteralPath (Join-Path $app $file) -Destination $bundle }

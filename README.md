@@ -4,9 +4,11 @@ A compact Spotify lyrics display for Windows with playback controls, optional lo
 
 [Download for Windows x64](https://github.com/castlale/StillLyrics/releases/latest)
 
-Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Keep the WebView2 DLLs next to the executable. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Listening records stay on this PC.
+Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Panels and exports use native Windows rendering. Video encoding uses Windows Media Foundation. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Listening records stay on this PC.
 
-In **1.5.0**, open **听歌报告** for monthly, quarterly and yearly stories, recaps and insights. Export a 1200 × 1920 PNG or a 10-second silent story video. Track and artist names are shown by default. You can hide them before exporting. Choose **保存横图** for the original 2160 × 864 landscape summary.
+In **1.6.0**, open **听歌报告 → 一天的轮廓** to explore the 24 hours of a day across the selected month, quarter or year. Play time is grouped by the local hour when playback ended. Select an hour on the ring, or scroll the list without changing the selection or scale.
+
+You can also export a monthly, quarterly or yearly story, recap or analysis as a 1200 × 1920 PNG, or save a story as a 10-second silent video. Track and artist names are shown by default. You can hide them before exporting. Choose **保存横图** for the original 2160 × 864 landscape summary.
 
 <details>
 <summary>简体中文</summary>
@@ -18,6 +20,10 @@ In **1.5.0**, open **听歌报告** for monthly, quarterly and yearly stories, r
 [下载 Windows 版](https://github.com/castlale/StillLyrics/releases/latest) · [反馈问题](https://github.com/castlale/StillLyrics/issues) · [MIT 许可证](LICENSE)
 
 ## 快速开始
+
+**1.6.0 新增「一天的轮廓」**。从词岛或托盘右键打开「听歌统计 → 听歌报告」，选择月、季或年，再点「一天的轮廓」。沿圆环选择小时，也可以用方向键切换，Home 和 End 直达首尾。右侧列表可以单独滚动，所选小时和整期标尺保持不变。「定位所选」找回当前行，「去最高峰」跳到累计收听最久的小时，Esc 返回报告。
+
+每条记录的时长全部计入播放结束时所在的本地小时。例如一首歌从 19:59 听到 20:03，四分钟都计入 20 点。圆环仅供查看，使用当前报告的数据，不改变原有分享图和视频。
 
 发布包适用于 **Windows 11 x64，系统内部版本 22621 或更高**。歌词功能配合 Windows 版 Spotify 使用，微信提醒配合桌面微信使用。
 
@@ -67,21 +73,21 @@ In **1.5.0**, open **听歌报告** for monthly, quarterly and yearly stories, r
 
 玻璃背景静止约 0.65 秒后切回低频探测。在超过 60 Hz 的显示器上，单个不透明窗口覆盖整个取样区且画面比对通过时，词岛直接读取该窗口对应的小块区域，诊断中显示「窗口」。多个窗口交叠、画面不符或窗口不支持时会使用 Windows 合成画面，显示「合成」。背景静止时新帧数可以降到 0。取样仅在本机内存处理，不保存背景图像。屏幕刷新率、背景程序更新速度和取样路径都会影响实际帧数。
 
-## 听歌回顾 · 1.4.2
+## 听歌统计与报告
 
 右键词岛或托盘图标，打开「听歌统计…」。选择今天、近 7 天、近 30 天、今年或全部，查看听歌天数、累计时长、播放次数、歌曲和艺人。歌曲榜与艺人榜按累计时长排列，明细按播放结束时间倒序排列。
 
-月亮外圈从正上方开始，按时间顺序将时长画成一圈刻度。听得越久，线越长。将鼠标移到柱形图上查看对应时间，单击锁定，使用左右方向键移动，按 Esc 返回峰值。选择「保存横图」可导出 2160 × 864 PNG，包含日期、摘要和时长分布，不含曲名及艺人姓名。
+将鼠标移到柱形图上查看对应时间，单击锁定，使用左右方向键移动，按 Esc 返回峰值。选择「保存横图」可导出 2160 × 864 PNG，包含日期、摘要和时长分布，不含曲名及艺人姓名。横图中月亮外圈从正上方开始，按时间顺序将时长画成一圈刻度。听得越久，线越长。
 
-选择「听歌报告」可查看有记录的自然月、季度和年份。右上角刷新后重新读取本机历史。尚未结束的周期会标明截止日期。跨期比较取两期从第一天开始的相同天数，排除未结束的今天。没有记录的月份不推断为零播放。歌曲按歌名和艺人署名原文分组。
+选择「听歌报告」，在顶部切换月报、季报或年报并选择时段。左侧可切换三种作品，右侧可滚动查看本机解读、榜首、明细和统计说明。右上角刷新后重新读取本机历史。尚未结束的周期会标明截止日期。跨期比较取两期从第一天开始的相同天数，排除未结束的今天。没有记录的月份不推断为零播放。歌曲按歌名和艺人署名原文分组。
 
 - 「音乐故事」按周期选出代表曲，也能从本期时长前 50 首中自选。故事支持播放、暂停、拖动进度条、重播，系统要求减少动态效果时默认停在完整画面。保存 PNG 时始终使用完整画面。
 - 「听歌回顾」展示时段、日历和排行。「深入分析」解释跨天重听、共同曲目和同期变化。三种页面都能保存 1200 × 1920 PNG。歌曲和艺人默认显示，导出前可取消勾选。故事还可隐藏具体日期。右侧本机详情仍保留名称。
-- 在「音乐故事」点「导出短片」，保持窗口可见，约 10 秒后选择保存位置。短片为 750 × 1200，无声，优先保存为 H.264 MP4，部分运行时改用 WebM。若运行时不支持录制仍可保存图片。短片在本机生成，不读取或录制 Spotify 音频。
+- 在「音乐故事」点「导出短片」，生成完成后选择保存位置，也可以中途取消。短片为 750 × 1200、24 帧/秒、10 秒的无声 H.264 MP4。缺少 Windows Media Foundation 或 H.264 编码器时仍可保存图片。短片在本机生成，不读取或录制 Spotify 音频。
 
 首次使用默认关闭记录。通过右上角「…」开始或暂停记录、导入历史或清空数据。关闭统计窗口后仍会继续记录，退出词岛后停止。暂停记录保留已有数据。
 
-面板使用 Microsoft Edge WebView2 运行时。请完整解压程序及相邻 DLL。若本机缺少运行时，应用会使用原生统计窗口，仍可管理历史和查看榜单。
+听歌统计、听歌报告、歌词诊断、歌词版本选择和玻璃强度都使用 Windows Forms。窗口按钮已并入顶部，拖动顶部空白区域即可移动窗口。统计图、报告作品和动画由 GDI+ 在本机绘制，预览与导出共用绘制代码，无需安装 WebView2 或附带浏览器 DLL。
 
 - 计时跟随词岛读到的 Spotify 播放状态和进度，按本机时区的播放结束日期归类，按曲名与主艺人汇总。统计次数指记录到正时长的播放，暂停恢复沿用同一条。时长是采样估计，短暂试听、拖动、源切换与系统休眠会造成误差。手机单独播放且电脑未同步时无法记录。
 - 点「… → 导入 Spotify 历史…」，选择解压后的 `StreamingHistory_music_*.json` 或扩展音频播放历史 JSON，可多选。单文件上限 32 MiB，每批最多 128 个文件、128 MiB、30 万条。仅导入有效的音乐记录，忽略零时长和播客。反复导入同一份数据不会重复累计。匹配到的重叠播放采用 Spotify 时长，分钟精度、不同语言的曲名和密集重播可能影响匹配。
@@ -125,7 +131,7 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 
 ## 从源码构建
 
-项目使用 C#、Windows Forms 和 .NET Framework。请在 x64 Windows 上打开 PowerShell，进入仓库根目录。构建脚本使用系统的 .NET Framework 编译器和 Windows 元数据。首次运行会从 NuGet 下载并校验 Microsoft.Web.WebView2 1.0.4402.50，缓存到 `dist/sdk`。离线构建可用 `-WebView2Package` 指定同版本的 .nupkg 文件。发行包附 SDK 的许可和声明。
+项目使用 C#、Windows Forms 和 .NET Framework。请在 x64 Windows 上打开 PowerShell，进入仓库根目录。构建脚本使用系统的 .NET Framework 编译器和 Windows 元数据。听歌面板的夜景素材已嵌入程序，构建无需下载浏览器 SDK。
 
 ```powershell
 .\build.ps1 -Check
@@ -157,8 +163,9 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 | 词岛布局、歌词换行、鼠标交互和动效 | [src/Island](src/Island) |
 | 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
 | Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
-| 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) · [回顾面板](src/Listening/Panel) · [交互测试](tests/ListeningPanelRegression.cs) |
-| 月报、季报、年报与本地动态导出 | [听歌报告](src/Listening/Reports) · [计算和导出验证](tests/Reports/README.md) |
+| 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) · [原生控件](src/Listening/ListeningPanel.cs) · [交互测试](tests/ListeningPanelRegression.cs) |
+| 月报、季报、年报与本地动态导出 | [报告窗口](src/Listening/Reports/ReportWindow.cs) · [作品渲染](src/Listening/Reports/ArtworkRenderer.cs) · [计算和导出验证](tests/Reports/README.md) |
+| 一天的轮廓与每小时累计时长 | [时段圆环](src/Listening/Reports/HourDialWindow.cs) · [按小时归集](src/Listening/Reports/ReportAnalysis.cs) · [窗口联动验证](tests/Reports/NativeCheck.cs) |
 | 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) · [社区词库补查](src/Lyrics/CommunityCatalog.cs) · [补查测试](tests/CommunityRegression.cs) |
 | 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
 

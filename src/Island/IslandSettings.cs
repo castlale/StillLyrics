@@ -432,6 +432,8 @@ namespace StillLyrics
 
         private void BuildMenu()
         {
+            menu.RenderMode = ToolStripRenderMode.System;
+            menu.Font = SystemFonts.MenuFont;
             transportMenu = new ToolStripMenuItem("播放 Spotify", null, (s, e) => ChangePlayback());
             menu.Items.Add(transportMenu);
             RefreshTransport();
@@ -540,7 +542,7 @@ namespace StillLyrics
 
                     )
                     {
-                        if (f.ShowDialog() == DialogResult.OK)
+                        if (f.ShowDialog(this) == DialogResult.OK)
                         {
                             View.Family = f.Font.FontFamily.Name;
                             View.Bold = f.Font.Bold;
@@ -652,6 +654,8 @@ namespace StillLyrics
                 if (diagnostics == null || diagnostics.IsDisposed)
                     diagnostics = new DiagnosticsWindow(DiagnosticsSnapshot);
                 if (!diagnostics.Visible) diagnostics.Show();
+                if (diagnostics.WindowState == FormWindowState.Minimized)
+                    diagnostics.WindowState = FormWindowState.Normal;
                 diagnostics.Activate();
             });
             menu.Items.Add("退出定格词岛", null, (s, e) => Close());
@@ -728,7 +732,7 @@ namespace StillLyrics
         {
             if (item != recording)
             {
-                MessageBox.Show("播放曲目已改变，请为当前歌曲重新选择。", "定格词岛");
+                MessageBox.Show(this, "播放曲目已改变，请为当前歌曲重新选择。", "定格词岛");
                 return;
             }
 
@@ -751,7 +755,7 @@ namespace StillLyrics
             {
                 using (var picker = new VersionPicker(item, View.Karaoke, View.Translation))
                 {
-                    if (picker.ShowDialog() == DialogResult.OK && picker.Selection != null)
+                    if (picker.ShowDialog(this) == DialogResult.OK && picker.Selection != null)
                         Pin(item, picker.Selection);
                 }
             }
@@ -802,14 +806,14 @@ namespace StillLyrics
 
                 )
                 {
-                    if (d.ShowDialog() != DialogResult.OK)
+                    if (d.ShowDialog(this) != DialogResult.OK)
                         return;
                     Pin(item, ReadLocalLyrics(item, d.FileName));
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "导入歌词");
+                MessageBox.Show(this, ex.Message, "导入歌词");
             }
             finally
             {

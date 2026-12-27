@@ -24,11 +24,38 @@ namespace StillLyrics
             return json.Serialize(new { catalog, reports });
         }
 
+        private static void Export(ReportAnalysis snapshot, string folder, bool film)
+        {
+            Directory.CreateDirectory(folder);
+            foreach (var period in snapshot.Periods().Values)
+            {
+                if (period.Length == 0) continue;
+                string key = period[0];
+                var report = new ReportDescription(snapshot.Report(key));
+                foreach (var sheet in new[] { "Story", "Review", "Insights" })
+                using (var art = new ArtworkRenderer(report, sheet.ToLowerInvariant(), "", true, true))
+                {
+                    File.WriteAllBytes(Path.Combine(folder, "StillLyrics-" + sheet + "-" + key + ".png"), art.Picture);
+                    if (film && sheet == "Story")
+                        File.WriteAllBytes(Path.Combine(folder, "StillLyrics-Motion-" + key + ".mp4"),
+                            art.Movie(null, System.Threading.CancellationToken.None));
+                }
+            }
+        }
+
+        [MTAThread]
         private static int Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);
             try
             {
+                if (args.Length >= 3 && args[0] == "export")
+                {
+                    if (args.Length > 4 || (args.Length == 4 && args[3] != "--film") || !Directory.Exists(args[1]))
+                        throw new ArgumentException();
+                    Export(ReportWindow.ReadSnapshot(Path.GetFullPath(args[1])), Path.GetFullPath(args[2]), args.Length == 4);
+                    return 0;
+                }
                 if (args.Length > 2) throw new ArgumentException();
                 var folder = args.Length < 2 ? ReportWindow.HistoryDirectory : Path.GetFullPath(args[1]);
                 if (args.Length == 2 && !Directory.Exists(folder)) throw new DirectoryNotFoundException();

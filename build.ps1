@@ -1,13 +1,11 @@
 param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'bin'), [switch]$Check, [switch]$WindowCheck, [switch]$OnlineCheck, [switch]$WeChatEdition, [switch]$FrostCheck, [string]$MakeAppx, [switch]$FrameCheck,
-    [switch]$CompactPreview, [string]$PackagePath = (Join-Path $PSScriptRoot 'StillLyrics.WeChatEdition.msix'), [string]$WebView2Package)
+    [switch]$CompactPreview, [string]$PackagePath = (Join-Path $PSScriptRoot 'StillLyrics.WeChatEdition.msix'))
 $ErrorActionPreference = 'Stop'
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $outDir = $OutputDirectory
 if ($WeChatEdition -and !$PSBoundParameters.ContainsKey('OutputDirectory')) { $outDir = Join-Path $PSScriptRoot 'WeChatEdition' }
 [void](New-Item -ItemType Directory -Force -Path $outDir)
 $outDir = (Resolve-Path -LiteralPath $outDir).Path
-. (Join-Path $PSScriptRoot 'packaging/WebView2.ps1')
-Restore-StillLyricsWebView2 -Destination $outDir -PackagePath $WebView2Package
 $sourceDir = Join-Path $PSScriptRoot 'src'
 $sources = (Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Filter '*.cs' | Sort-Object Name, FullName).FullName
 if ($CompactPreview) {
@@ -21,14 +19,7 @@ $refs += @('System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runt
     ForEach-Object { '/reference:' + (Join-Path $fx $_) }
 $refs += @('Windows.Foundation.winmd','Windows.Media.winmd','Windows.Storage.winmd','Windows.UI.winmd','Windows.ApplicationModel.winmd') |
     ForEach-Object { '/reference:' + (Join-Path "$env:WINDIR\System32\WinMetadata" $_) }
-$refs += @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll') |
-    ForEach-Object { '/reference:' + (Join-Path $outDir $_) }
-$panel = Join-Path $sourceDir 'Listening/Panel'
-$resources = @('index.html','panel.css','panel.js','art.js','nightfall.png') |
-    ForEach-Object { '/resource:' + (Join-Path $panel $_) + ',StillLyrics.Panel.' + $_ }
-$reports = Join-Path $sourceDir 'Listening/Reports/ui'
-$resources += @('index.html','reports.css','reports.js','poster.js','insights.js','encode.js','story.js','motion.js') |
-    ForEach-Object { '/resource:' + (Join-Path $reports $_) + ',StillLyrics.Reports.' + $_ }
+$resources = @('/resource:' + (Join-Path $sourceDir 'Listening/Panel/nightfall.png') + ',StillLyrics.Panel.nightfall.png')
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'packaging/AppxManifest.xml'))
 $version = [version]$manifest.Package.Identity.Version
 $metadata = Join-Path ([IO.Path]::GetTempPath()) ('StillLyrics-Version-' + [Guid]::NewGuid().ToString('N') + '.cs')

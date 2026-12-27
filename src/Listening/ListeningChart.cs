@@ -1,124 +1,212 @@
 using System;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
 namespace StillLyrics
 {
+    // The interactive cover and the exported print share the same illustration and scales.
     internal sealed class ListeningChart : Control
     {
-        internal static readonly Color Mint = Color.FromArgb(153, 232, 196);
-        internal static readonly Color Subtle = Color.FromArgb(177, 188, 189);
-        internal static readonly Color Line = Color.FromArgb(55, 63, 66);
-        private readonly ToolTip tip = new ToolTip { InitialDelay = 180, ReshowDelay = 30 };
         private ListeningStats stats;
-        private int hover = -1;
+        private int peak, active, period;
+        private bool pinned, hovering, recording, loaded;
         private Rectangle plot;
+        private Bitmap backdrop, illustration;
+        private float backdropScale;
 
         internal ListeningChart()
         {
             DoubleBuffered = true;
             ResizeRedraw = true;
-            AccessibleRole = AccessibleRole.Graphic;
+            BackColor = Color.FromArgb(11, 26, 49);
+            ForeColor = Color.FromArgb(255, 244, 228);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.Chart;
+            AccessibleDescription = "移动鼠标或按方向键逐项查看时长，Home 或 End 跳到两端，Esc 回到峰值。";
         }
 
-        internal void Display(ListeningStats value)
+        internal bool Exploring { get { return hovering || pinned || Focused; } }
+        private bool HasPlays { get { return stats != null && stats.Plays.Count > 0; } }
+
+        internal void Display(ListeningStats value, int period = -1, bool recording = false)
         {
+            loaded = true;
+            this.period = period;
+            this.recording = recording;
             stats = value;
-            hover = -1;
-            tip.SetToolTip(this, null);
-            AccessibleName = "收听时长 " + ListeningStats.Duration(value.Total) +
-                "，播放 " + value.Plays.Count + " 次，歌曲 " + value.Songs.Count + " 首，艺人 " + value.Artists.Count + " 位";
+            pinned = hovering = false;
+            plot = Rectangle.Empty;
+            TabStop = HasPlays;
+            DiscardBackdrop();
+            if (HasPlays)
+            {
+                peak = Array.IndexOf(stats.Values, stats.Values.Max());
+                MoveTo(peak);
+            }
+            else AccessibleName = value == null ? "暂时无法读取记录" : "暂无听歌记录";
             Invalidate();
         }
 
-        private static void Print(Graphics g, string text, Font font, Color color, Rectangle area, bool right = false)
+        private void MoveTo(int index)
         {
-            TextRenderer.DrawText(g, text, font, area, color, TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
-                (right ? TextFormatFlags.Right : TextFormatFlags.Left));
+            active = Math.Max(0, Math.Min(stats.Values.Length - 1, index));
+            AccessibleName = "收听时长 " + ListeningStats.Duration(stats.Total) +
+                "，播放 " + stats.Plays.Count + " 次，歌曲 " + stats.Songs.Count + " 首，艺人 " + stats.Artists.Count +
+                " 位，听歌 " + stats.Days + " 天。" + stats.Labels[active] + "，" + ListeningStats.Duration(stats.Values[active]);
+            if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+            Invalidate();
+        }
+
+        internal static byte[] Landscape(ListeningStats value)
+        {
+            if (value == null || value.Plays.Count == 0) throw new InvalidOperationException("没有可导出的听歌记录。");
+            const float w = 900, h = 360, edge = 37;
+            int high = Array.IndexOf(value.Values, value.Values.Max());
+            using (var image = new Bitmap(2160, 864, PixelFormat.Format32bppPArgb))
+            using (var output = new MemoryStream())
+            {
+                using (var g = Graphics.FromImage(image))
+                using (var source = Nightfall.Illustration())
+                {
+                    Nightfall.Prepare(g, 2.4f);
+                    Nightfall.Scene(g, w, h, source, true);
+                    Nightfall.Timeline(g, w, h, edge, value, high, high);
+                    Nightfall.Print(g, w, edge, value);
+                }
+                image.Save(output, ImageFormat.Png);
+                return output.ToArray();
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if (stats == null) return;
             var g = e.Graphics;
-            float scale = Height / 205f;
-            Func<int, int> px = n => (int)Math.Round(n * scale);
-            int w = ClientSize.Width;
-            int[] edges = { 0, w * 37 / 100, w * 54 / 100, w * 70 / 100, w * 86 / 100, w };
-            string[] names = { "累计听歌", "播放次数", "歌曲", "艺人", "听歌天数" };
-            string[] values = { ListeningStats.Duration(stats.Total), stats.Plays.Count.ToString("N0"),
-                stats.Songs.Count.ToString("N0"), stats.Artists.Count.ToString("N0"), stats.Days.ToString("N0") };
-            using (var large = new Font(Font.FontFamily, px(26), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var other = new Font(Font.FontFamily, px(22), FontStyle.Bold, GraphicsUnit.Pixel))
+            float scale = g.DpiX / 96f;
+            float w = ClientSize.Width / scale, h = ClientSize.Height / scale;
+            if (w < 90 || h < 80) return;
+            float edge = w <= 660 ? 16 : w <= 760 ? 22 : Math.Min(72, Math.Max(22, w * .038f));
+            // Hover changes only the moon marks and the histogram, not the large wallpaper or copy.
+            if (backdrop == null || backdrop.Size != ClientSize || scale != backdropScale)
             {
-                for (int i = 0; i < values.Length; i++)
+                DiscardBackdrop();
+                backdrop = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format32bppPArgb);
+                backdropScale = scale;
+                using (var background = Graphics.FromImage(backdrop))
                 {
-                    int width = edges[i + 1] - edges[i];
-                    Print(g, names[i], Font, Subtle, new Rectangle(edges[i], 0, width, px(22)));
-                    Print(g, values[i], i == 0 ? large : other, i == 0 ? Mint : ForeColor,
-                        new Rectangle(edges[i], px(21), width, px(41)));
+                    Nightfall.Prepare(background, scale);
+                    if (illustration == null) illustration = Nightfall.Illustration();
+                    Nightfall.Scene(background, w, h, illustration, HasPlays);
+                    Nightfall.Heading(background, w, h, edge, stats, period, recording, loaded);
                 }
             }
-            plot = new Rectangle(0, px(96), w, px(78));
-            if (stats.Plays.Count == 0)
+            g.DrawImageUnscaled(backdrop, Point.Empty);
+            if (!HasPlays) return;
+            plot = Rectangle.Round(new RectangleF(edge * scale, .62f * ClientSize.Height,
+                (w - 2 * edge) * scale, .35f * ClientSize.Height));
+            var state = g.Save();
+            Nightfall.Prepare(g, scale);
+            Nightfall.Timeline(g, w, h, edge, stats, peak, active);
+            g.Restore(state);
+            if (Focused && ShowFocusCues)
             {
-                Print(g, "这个时段还没有听歌记录", Font, Subtle, plot);
-                return;
-            }
-
-            long max = stats.Values.Max();
-            int peak = Array.IndexOf(stats.Values, max);
-            int mark = hover >= 0 ? hover : peak;
-            string caption = (hover < 0 ? "最高  " : "") + stats.Labels[mark] + "  ·  " + ListeningStats.Duration(stats.Values[mark]);
-            Print(g, "按" + stats.Unit + "统计", Font, Subtle, new Rectangle(0, px(63), w / 2, px(25)));
-            Print(g, caption, Font, Mint, new Rectangle(w / 4, px(63), 3 * w / 4, px(25)), true);
-            using (var ink = new SolidBrush(Mint))
-            using (var quiet = new SolidBrush(Color.FromArgb(88, 148, 132)))
-            using (var guide = new Pen(Line))
-            {
-                g.DrawLine(guide, 0, plot.Top, w, plot.Top);
-                g.DrawLine(guide, 0, plot.Bottom, w, plot.Bottom);
-                float pitch = (float)w / stats.Values.Length;
-                float width = Math.Max(1f, Math.Min(px(36), pitch * .7f));
-                int step = Math.Max(1, (int)Math.Ceiling(px(83) / pitch));
-                for (int i = 0; i < stats.Values.Length; i++)
-                {
-                    int h = (int)Math.Round(plot.Height * (double)stats.Values[i] / max);
-                    float center = (i + .5f) * pitch;
-                    if (stats.Values[i] > 0)
-                        g.FillRectangle(i == mark ? ink : quiet, (int)(center - width / 2),
-                            plot.Bottom - Math.Max(1, h), (int)width, Math.Max(1, h));
-                    bool last = i == stats.Values.Length - 1;
-                    if (!last && (i % step != 0 || stats.Values.Length - 1 - i < step)) continue;
-                    int labelW = TextRenderer.MeasureText(g, stats.Labels[i], Font, Size.Empty, TextFormatFlags.NoPadding).Width + px(3);
-                    int x = Math.Max(0, Math.Min(w - labelW, (int)center - labelW / 2));
-                    Print(g, stats.Labels[i], Font, Subtle, new Rectangle(x, px(178), labelW, px(23)));
-                }
+                using (var pen = new Pen(Nightfall.Gold, 2 * scale))
+                    g.DrawRectangle(pen, Rectangle.Inflate(plot, (int)(6 * scale), (int)(6 * scale)));
             }
         }
 
-        private void HoverIndex(int index)
+        private void DiscardBackdrop()
         {
-            if (hover == index) return;
-            hover = index;
-            tip.SetToolTip(this, index < 0 ? null : stats.Labels[index] + "  " + ListeningStats.Duration(stats.Values[index]));
-            Invalidate();
+            if (backdrop != null) backdrop.Dispose();
+            backdrop = null;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                DiscardBackdrop();
+                if (illustration != null) illustration.Dispose();
+                illustration = null;
+            }
+            base.Dispose(disposing);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData)
+            {
+                case Keys.Right: case Keys.Up: case Keys.Left: case Keys.Down:
+                case Keys.Home: case Keys.End: case Keys.Escape: return true;
+                default: return base.IsInputKey(keyData);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!HasPlays) return;
+            int next;
+            switch (e.KeyData)
+            {
+                case Keys.Right: case Keys.Up: next = active + 1; break;
+                case Keys.Left: case Keys.Down: next = active - 1; break;
+                case Keys.Home: next = 0; break;
+                case Keys.End: next = stats.Values.Length - 1; break;
+                case Keys.Escape: next = peak; break;
+                default: return;
+            }
+            e.SuppressKeyPress = true;
+            pinned = e.KeyCode != Keys.Escape;
+            MoveTo(next);
+        }
+
+        private int IndexAt(int x)
+        {
+            return (int)((long)(x - plot.Left) * stats.Values.Length / plot.Width);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            HoverIndex(stats != null && plot.Contains(e.Location) ? e.X * stats.Values.Length / plot.Width : -1);
+            hovering = HasPlays && plot.Contains(e.Location);
+            Cursor = hovering ? Cursors.Cross : Cursors.Default;
+            if (!HasPlays || pinned) return;
+            int next = hovering ? IndexAt(e.X) : peak;
+            if (active != next) MoveTo(next);
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); HoverIndex(-1); }
-        protected override void Dispose(bool disposing)
+        protected override void OnMouseClick(MouseEventArgs e)
         {
-            if (disposing) tip.Dispose();
-            base.Dispose(disposing);
+            base.OnMouseClick(e);
+            if (!HasPlays || e.Button != MouseButtons.Left || !plot.Contains(e.Location)) return;
+            Focus();
+            int next = IndexAt(e.X);
+            pinned = !pinned || active != next;
+            MoveTo(next);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            hovering = false;
+            if (HasPlays && !pinned) MoveTo(peak);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            pinned = false;
+            if (HasPlays) MoveTo(peak);
         }
     }
 }
