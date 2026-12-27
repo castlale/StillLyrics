@@ -6,7 +6,9 @@ A compact Spotify lyrics display for Windows with playback controls, optional lo
 
 Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Panels and exports use native Windows rendering. Video encoding uses Windows Media Foundation. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Listening records stay on this PC.
 
-In **1.6.0**, open **听歌报告 → 一天的轮廓** to explore the 24 hours of a day across the selected month, quarter or year. Play time is grouped by the local hour when playback ended. Select an hour on the ring, or scroll the list without changing the selection or scale.
+In **1.6.1**, the island slides out of the way when the Windows 11 snap bar overlaps it and springs back when the bar closes.
+
+Open **听歌报告** to view your monthly, quarterly or yearly listening report. Hourly charts group each play by the local time it ended.
 
 You can also export a monthly, quarterly or yearly story, recap or analysis as a 1200 × 1920 PNG, or save a story as a 10-second silent video. Track and artist names are shown by default. You can hide them before exporting. Choose **保存横图** for the original 2160 × 864 landscape summary.
 
@@ -21,15 +23,17 @@ You can also export a monthly, quarterly or yearly story, recap or analysis as a
 
 ## 快速开始
 
-**1.6.0 新增「一天的轮廓」**。从词岛或托盘右键打开「听歌统计 → 听歌报告」，选择月、季或年，再点「一天的轮廓」。沿圆环选择小时，也可以用方向键切换，Home 和 End 直达首尾。右侧列表可以单独滚动，所选小时和整期标尺保持不变。「定位所选」找回当前行，「去最高峰」跳到累计收听最久的小时，Esc 返回报告。
-
-每条记录的时长全部计入播放结束时所在的本地小时。例如一首歌从 19:59 听到 20:03，四分钟都计入 20 点。圆环仅供查看，使用当前报告的数据，不改变原有分享图和视频。
-
 发布包适用于 **Windows 11 x64，系统内部版本 22621 或更高**。歌词功能配合 Windows 版 Spotify 使用，微信提醒配合桌面微信使用。
 
 1. 取得 Windows x64 发布包。如已运行旧版，先在其托盘菜单选择「退出定格词岛」。
 2. 完整解压 ZIP，双击 `LaunchStillLyrics.cmd`。使用免安装版时直接运行包内的 `StillLyrics.exe`。首次安装未签名的 MSIX 时，Windows 会请求管理员权限。如果 PowerShell 提示下载的脚本未签名，可在核对下载来源后，打开 ZIP 的「属性」，勾选「解除锁定」，再重新解压。
 3. 在 Spotify 播放一首歌。右键词岛或托盘图标可打开菜单；想先看微信提醒效果，可选「微信提醒 → 试播一条提醒」。
+
+## 1.6.1 更新
+
+- 拖动窗口靠近屏幕顶部或两侧时，如果 Windows 贴靠栏与词岛重叠，词岛会滑动收起，贴靠栏消失后回弹。开启系统减少动态效果时直接切换。
+- 修复听歌报告的按钮和复选框上残留年份、歌名的问题。
+- 移除「一天的轮廓」独立窗口。报告保留「音乐故事」「听歌回顾」「深入分析」三个页签，原有时段图和导出功能继续可用。
 
 ## 歌词与播放
 
@@ -80,6 +84,8 @@ You can also export a monthly, quarterly or yearly story, recap or analysis as a
 将鼠标移到柱形图上查看对应时间，单击锁定，使用左右方向键移动，按 Esc 返回峰值。选择「保存横图」可导出 2160 × 864 PNG，包含日期、摘要和时长分布，不含曲名及艺人姓名。横图中月亮外圈从正上方开始，按时间顺序将时长画成一圈刻度。听得越久，线越长。
 
 选择「听歌报告」，在顶部切换月报、季报或年报并选择时段。左侧可切换三种作品，右侧可滚动查看本机解读、榜首、明细和统计说明。右上角刷新后重新读取本机历史。尚未结束的周期会标明截止日期。跨期比较取两期从第一天开始的相同天数，排除未结束的今天。没有记录的月份不推断为零播放。歌曲按歌名和艺人署名原文分组。
+
+报告按播放结束时所在的本地小时统计收听时长。例如一首歌从 19:59 听到 20:03，四分钟都计入 20 点。
 
 - 「音乐故事」按周期选出代表曲，也能从本期时长前 50 首中自选。故事支持播放、暂停、拖动进度条、重播，系统要求减少动态效果时默认停在完整画面。保存 PNG 时始终使用完整画面。
 - 「听歌回顾」展示时段、日历和排行。「深入分析」解释跨天重听、共同曲目和同期变化。三种页面都能保存 1200 × 1920 PNG。歌曲和艺人默认显示，导出前可取消勾选。故事还可隐藏具体日期。右侧本机详情仍保留名称。
@@ -161,11 +167,12 @@ Spotify 最小化或隐藏时，实时面板可能停在上一句甚至上一首
 | 要改的功能 | 源码位置 |
 | --- | --- |
 | 词岛布局、歌词换行、鼠标交互和动效 | [src/Island](src/Island) |
+| Windows 贴靠栏避让 | [窗口检测](src/Island/SnapBar.cs) · [避让和回弹测试](tests/SnapBarRegression.cs) |
 | 毛玻璃取样、边缘折射、封面取色和玻璃强度 | [src/Glass](src/Glass) |
 | Spotify 播放状态、播放控制和进度同步 | [src/Playback](src/Playback) |
 | 本地听歌计时、历史导入、存储及统计窗口 | [src/Listening](src/Listening) · [原生控件](src/Listening/ListeningPanel.cs) · [交互测试](tests/ListeningPanelRegression.cs) |
 | 月报、季报、年报与本地动态导出 | [报告窗口](src/Listening/Reports/ReportWindow.cs) · [作品渲染](src/Listening/Reports/ArtworkRenderer.cs) · [计算和导出验证](tests/Reports/README.md) |
-| 一天的轮廓与每小时累计时长 | [时段圆环](src/Listening/Reports/HourDialWindow.cs) · [按小时归集](src/Listening/Reports/ReportAnalysis.cs) · [窗口联动验证](tests/Reports/NativeCheck.cs) |
+| 每小时累计时长 | [按小时归集](src/Listening/Reports/ReportAnalysis.cs) · [报告窗口验证](tests/Reports/NativeCheck.cs) |
 | 歌词来源、录音版本匹配和歌词解析 | [src/Lyrics](src/Lyrics) · [社区词库补查](src/Lyrics/CommunityCatalog.cs) · [补查测试](tests/CommunityRegression.cs) |
 | 微信通知识别、窗口可见性和提醒卡片 | [src/WeChat](src/WeChat) |
 

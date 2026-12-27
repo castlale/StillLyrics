@@ -45,11 +45,10 @@ namespace StillLyrics
             SuspendLayout();
             Font = SystemFonts.MessageBoxFont;
             BuildLayout();
-            content = new Control[] { sheet, hours, preview, play, seek, clock, reading, pick, choice, names, dates, save, video };
+            content = new Control[] { sheet, preview, play, seek, clock, reading, pick, choice, names, dates, save, video };
             ResumeLayout(true);
             SetBusy(true);
             reload.Click += (s, e) => LoadReport(true);
-            hours.Click += (s, e) => OpenHours();
             kind.SelectedIndexChanged += (s, e) => LoadReport(false);
             period.SelectedIndexChanged += (s, e) => {
                 if (busy || period.SelectedIndex < 0) return;
@@ -103,23 +102,6 @@ namespace StillLyrics
         private string[] KeysForKind { get { return catalog[Kinds[kind.SelectedIndex]]; } }
         private bool IsStory { get { return sheet.SelectedIndex == 0; } }
 
-        private void OpenHours()
-        {
-            if (busy || description == null) return;
-            StopPlayback(false);
-            // Use the displayed period, including its import/deduplication rules. Never reread the history here.
-            using (var window = new HourDialWindow(FormatPeriod(key), description.d.Hours))
-            {
-#if CHECK
-                window.StartPosition = FormStartPosition.Manual;
-                window.Location = Location;
-                window.ShowInTaskbar = false;
-#endif
-                window.ShowDialog(this);
-            }
-            if (!IsDisposed && hours.CanFocus) hours.Focus();
-        }
-
         private void SetBusy(bool value)
         {
             if (value && !busy && ContainsFocus && !reading.ContainsFocus) focusAfterUpdate = ActiveControl;
@@ -127,7 +109,6 @@ namespace StillLyrics
             bool loaded = description != null;
             bool playable = loaded && picture != null && !busy;
             reload.Enabled = !busy;
-            hours.Enabled = !busy && loaded;
             kind.Enabled = period.Enabled = !busy && catalog != null && KeysForKind.Length > 0;
             sheet.Enabled = choice.Enabled = names.Enabled = dates.Enabled = !busy && loaded;
             save.Enabled = playable;

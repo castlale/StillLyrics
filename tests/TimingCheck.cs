@@ -235,6 +235,8 @@ namespace StillLyrics
         private void CheckGlassEditor(int boundary, int middle, int y)
         {
             int step = 0, flat = 0, clear = 0;
+            int priorFrame = settledGlassFrames;
+            var frameWait = new Stopwatch();
             int[] unbent = null;
             Exception failure = null;
             Func<int, int, int> screenPixel = (x, row) =>
@@ -253,6 +255,12 @@ namespace StillLyrics
                     var panel = Application.OpenForms.Cast<Form>().Single(f => f.Text == "玻璃强度");
                     try
                     {
+                        // The capture worker may still be presenting the preceding slider value.
+                        if (step > 0 && (settledGlassFrames == priorFrame || !GlassSettledInFixture))
+                        {
+                            if (frameWait.ElapsedMilliseconds < 1400) return;
+                            throw new InvalidOperationException("No fresh glass frame after slider step " + step);
+                        }
                         if (panel.Bounds.IntersectsWith(Bounds)) throw new InvalidOperationException("editor covers island");
                         var sliders = panel.Controls.OfType<TrackBar>().ToDictionary(t => t.AccessibleName);
                         var transmission = sliders["中央透景"];
@@ -261,6 +269,8 @@ namespace StillLyrics
                             transmission.Bottom > bend.Top || sliders.Values.Any(t => !panel.ClientRectangle.Contains(t.Bounds)))
                             throw new InvalidOperationException("native glass controls are clipped or overlap");
                         int x = middle + Px(28), clean = Height - Px(4);
+                        priorFrame = settledGlassFrames;
+                        frameWait.Restart();
                         if (step == 0) { transmission.Value = 0; bend.Value = 0; }
                         if (step == 1) { flat = screenPixel(x, clean); transmission.Value = 100; }
                         if (step == 2)
@@ -1342,6 +1352,7 @@ namespace StillLyrics
             if (args.Contains("--window"))
             {
                 ListeningPanelRegression.CheckFramePainting();
+                Island.CheckSnapBar(path);
                 Island.CheckListeningMenu();
                 Island.CheckSongActions();
                 Island.CheckRehearsal();

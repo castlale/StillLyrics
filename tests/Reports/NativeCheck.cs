@@ -14,6 +14,30 @@ namespace StillLyrics
         private static readonly string Evidence = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "native");
         private string exported;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+        private void CheckControlBackgrounds()
+        {
+            // A fresh DrawToBitmap hides stale pixels. Start each control's
+            // client paint on a deliberately dirty surface instead.
+            var buttons = kind.Controls.Cast<Control>().Concat(sheet.Controls.Cast<Control>())
+                .Concat(new Control[] { reload, play, names, dates, save, video });
+            foreach (Control button in buttons)
+            using (var image = new Bitmap(button.Width, button.Height))
+            {
+                using (var g = Graphics.FromImage(image))
+                {
+                    g.Clear(Color.Magenta);
+                    var dc = g.GetHdc();
+                    try { SendMessage(button.Handle, 0x0318, dc, (IntPtr)0x0c); } // WM_PRINTCLIENT
+                    finally { g.ReleaseHdc(dc); }
+                }
+                if (image.GetPixel(1, 1).ToArgb() == Color.Magenta.ToArgb())
+                    throw new InvalidOperationException("Unpainted report background: " + button.Name);
+            }
+        }
+
         private static ReportAnalysis Fixture(bool rename = false)
         {
             var plays = new List<ListenEntry>();
@@ -66,9 +90,9 @@ namespace StillLyrics
                     throw new InvalidOperationException("Not a full client window: " + ClientSize + " / " + Size);
                 bitmap.Save(Path.Combine(Evidence, name + "-window.png"), System.Drawing.Imaging.ImageFormat.Png);
             }
-            if (!hours.Visible || sheet.Right >= hours.Left || hours.Right > split || hours.Bottom > preview.Top)
-                throw new InvalidOperationException("Hour dial entry clips or overlaps preview");
-            foreach (Control field in new Control[] { reload, kind, period, sheet, hours, choice, names, dates, preview, save, video, play, seek })
+            if (sheet.Controls.Count != 3 || Math.Abs(sheet.Left + sheet.Right - split) > 1 || sheet.Bottom > preview.Top)
+                throw new InvalidOperationException("Report tabs are not centered above the preview");
+            foreach (Control field in new Control[] { reload, kind, period, sheet, choice, names, dates, preview, save, video, play, seek })
             {
                 if (!field.Visible) continue;
                 var bounds = RectangleToClient(field.RectangleToScreen(field.ClientRectangle));
@@ -77,55 +101,11 @@ namespace StillLyrics
             }
         }
 
-        // Exercise the actual click, including the modal lifetime, without using personal history.
         private void CheckHours(string expectedKey)
         {
-            if (key != expectedKey || !hours.Enabled || !hours.Visible)
-                throw new InvalidOperationException("Unavailable hour dial: " + expectedKey);
-            var expected = description.d.Hours.ToArray();
-            var prior = picture;
-            var page = sheet.SelectedIndex;
-            Exception failure = null;
-            bool shown = false;
-            using (var timer = new Timer { Interval = 80 })
-            {
-                timer.Tick += (s,e) => {
-                    var dial = OwnedForms.OfType<HourDialWindow>().FirstOrDefault();
-                    if (dial == null || !dial.Visible) return;
-                    timer.Stop();
-                    try
-                    {
-                        shown = true;
-                        if (!dial.Modal || dial.Size != dial.ClientSize || dial.FormBorderStyle != FormBorderStyle.None ||
-                            expected.Length != 24 || expected.Sum() != description.d.TotalMs ||
-                            dial.MaximumMilliseconds != expected.Max() ||
-                            dial.SelectedHour != Array.IndexOf(expected, expected.Max()) ||
-                            !Enumerable.Range(0,24).Select(i => dial.MillisecondsAt(i)).SequenceEqual(expected))
-                            throw new InvalidOperationException("Dial does not match period " + key);
-                        int selected = dial.SelectedHour;
-                        var move = (Button)dial.Controls[dial.FirstVisibleHour > 0 ? "HourEarlier" : "HourLater"];
-                        int first = dial.FirstVisibleHour;
-                        move.PerformClick();
-                        if (first == dial.FirstVisibleHour || selected != dial.SelectedHour || dial.MaximumMilliseconds != expected.Max())
-                            throw new InvalidOperationException("Scroll changed the time or scale");
-                        ((Button)dial.Controls["HourLocate"]).PerformClick();
-                        using (var bmp = new Bitmap(dial.Width,dial.Height))
-                        {
-                            dial.DrawToBitmap(bmp,dial.ClientRectangle);
-                            bmp.Save(Path.Combine(Evidence,key+"-dial-window.png"),System.Drawing.Imaging.ImageFormat.Png);
-                        }
-                    }
-                    catch (Exception err) { failure = err; }
-                    finally { dial.Close(); }
-                };
-                timer.Start();
-                hours.PerformClick();
-            }
-            if (failure != null) throw failure;
-            if (!shown || OwnedForms.OfType<HourDialWindow>().Any() || picture != prior ||
-                sheet.SelectedIndex != page || key != expectedKey || frames.Enabled ||
-                !description.d.Hours.SequenceEqual(expected))
-                throw new InvalidOperationException("Hour dial return path");
+            var totals = description.d.Hours;
+            if (key != expectedKey || totals.Length != 24 || totals.Sum() != description.d.TotalMs)
+                throw new InvalidOperationException("Hourly totals do not match period " + expectedKey);
         }
 
         private async Task CheckPage(int index, string expectedKey, bool named)
@@ -162,7 +142,7 @@ namespace StillLyrics
                 if (Environment.GetCommandLineArgs().Contains("--empty"))
                 {
                     await Until(() => !busy && reload.Enabled, "empty");
-                    if (renderer != null || save.Enabled || kind.Enabled || hours.Enabled || hours.Visible || !status.Text.Contains("还没有听歌记录"))
+                    if (renderer != null || save.Enabled || kind.Enabled || !status.Text.Contains("还没有听歌记录"))
                         throw new InvalidOperationException("empty report");
                     File.WriteAllText(Path.Combine(Evidence, "empty.log"), "PASS: empty native report, no renderer created.");
                     return;
@@ -174,6 +154,7 @@ namespace StillLyrics
                 await Until(() => save.Enabled && !busy, "initial story", 24000);
                 StopPlayback(true);
                 await frameTask;
+                CheckControlBackgrounds();
                 if (choice.Items.Count < 2 || choice.Items.Count > 52) throw new InvalidDataException("choice");
                 var initial = picture;
                 choice.SelectedIndex = 1;
@@ -247,7 +228,7 @@ namespace StillLyrics
                 }, 7, DateTime.Today);
                 File.WriteAllBytes(Path.Combine(Evidence, "landscape.png"), ListeningChart.Landscape(stats));
                 File.WriteAllText(Path.Combine(Evidence, "native.log"),
-                    "PASS: native controls, hour dial across 4 periods, return, refresh, names, dates, representative, playback, seek, cancel, 19 portrait PNGs, native video and landscape.");
+                    "PASS: native controls, three centered tabs, hourly totals across 4 periods, refresh, names, dates, representative, playback, seek, cancel, 19 portrait PNGs, native video and landscape.");
             }
             catch (Exception error)
             {

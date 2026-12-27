@@ -148,6 +148,7 @@ namespace StillLyrics
         // Poll even while hidden so a stationary pointer can regain the controls.
         private Func<bool> shiftHeld = () => GetAsyncKeyState((int)Keys.ShiftKey) < 0;
         private Func<Point> hoverPointer = () => Cursor.Position;
+        private Func<Rectangle, bool> snapBarOverlaps = SnapBar.Overlaps;
         private bool CanUsePlaybackControls { get { return !View.HoverHide || shiftHeld(); } }
 
         private void UpdatePlaybackCursor(Point local)
@@ -177,6 +178,8 @@ namespace StillLyrics
         internal void RefreshVisibility(Point cursor, double now, bool schedule = true)
         {
             if (closed) return;
+            bool snap = !dragging && !moving && !Capture && !menu.Visible && !dialogOpen && snapBarOverlaps(Bounds);
+            if (snap && (volumeOpen || volumeSpring.Moving)) CloseVolume(true);
             if (volumeOpen && KeepVolume(cursor)) return;
             // Mouse capture owns the gesture, but must not freeze a return already in flight.
             if (dragging || scrubTrack != null || pressedCover != null)
@@ -194,7 +197,7 @@ namespace StillLyrics
             var hitRegion = stationaryRegion ?? Region;
             bool inside = ClientRectangle.Contains(local) && (hitRegion == null || hitRegion.IsVisible(local));
             bool collapsedLogo = !View.HoverHide && !compactControlsOpen && compactReveal == 0;
-            bool onIsland = inside && !notice.Active && !glassEditorOpen;
+            bool onIsland = !snap && inside && !notice.Active && !glassEditorOpen;
             bool shiftOnIsland = onIsland && View.HoverHide && shiftHeld();
             bool overControl = onIsland && View.ShowTransport && (!collapsedLogo || transport.Bounds.Contains(local) ||
                 (Math.Abs(local.X-SpeakerX) <= Px(11) && local.Y < transport.Height));
@@ -203,9 +206,10 @@ namespace StillLyrics
             if (onIsland) UpdatePlaybackCursor(local);
             bool immediate = !glassEditorOpen && !moving && ((!notice.Active && View.HidePaused && (track == null || !track.Playing)) ||
                 (View.HideFullscreen && FullScreenWindow()));
-            bool hide = !moving && (hover || immediate);
+            // Let the drag reach Windows immediately while the island springs out.
+            bool transparent = !moving && (hover || snap);
+            bool hide = transparent || immediate;
             UpdateSlide(now, hide, immediate);
-            bool transparent = hover && !moving;
             if (passMouse != transparent) { passMouse = transparent; UpdateStyles(); }
             ApplyVisibility();
             if (hide && !SlideMoving) { if (Visible) Hide(); }

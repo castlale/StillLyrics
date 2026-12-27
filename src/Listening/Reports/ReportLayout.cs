@@ -14,9 +14,7 @@ namespace StillLyrics
         private readonly ReportButton reload = new ReportButton("Reload","",ReportButton.Look.Refresh),
             save = new ReportButton("Save","保存故事图",ReportButton.Look.Save),
             video = new ReportButton("Video","导出短片",ReportButton.Look.Video),
-            play = new ReportButton("Play","重播",ReportButton.Look.Play),
-            hours = new ReportButton("Hours","一天的轮廓",ReportButton.Look.Hours)
-                { AccessibleName = "一天的轮廓，查看所选周期的每小时收听时长" };
+            play = new ReportButton("Play","重播",ReportButton.Look.Play);
         private readonly ReportToggle names = new ReportToggle("Names","分享歌名和艺人"),
             dates = new ReportToggle("Dates","显示具体日期");
         private readonly PictureBox preview = new PictureBox { Name = "Preview", AccessibleName = "分享图预览",
@@ -46,7 +44,7 @@ namespace StillLyrics
             AutoScaleMode = AutoScaleMode.None;
             kind.SelectedIndex = 2;
             status.Name = "Status";
-            Controls.AddRange(new Control[] { kind,period,reload,sheet,hours,preview,play,seek,clock,reading,
+            Controls.AddRange(new Control[] { kind,period,reload,sheet,preview,play,seek,clock,reading,
                 pick,choice,names,dates,save,video,status });
             pick.TextAlign = ContentAlignment.MiddleLeft;
             SetScale();
@@ -104,15 +102,11 @@ namespace StillLyrics
             kind.Arrange(gap);
             period.SetBounds(actionLeft,(head-period.Height)/2,selectWidth,period.Height);
             reload.SetBounds(reloadX,(head-Px(32))/2,Px(31),Px(32));
-            bool compact = w <= Px(680);
-            int hourWidth = Px(compact ? 74 : narrow ? 92 : 104);
-            int tabWidth = Px(compact ? 56 : narrow ? 68 : 74);
-            int pageGap = Math.Max(Px(3), Math.Min(Px(narrow ? 12 : 24), (split - hourWidth - tabWidth*3 - Px(14))/3));
+            int tabWidth = Px(narrow ? 68 : 74);
+            int pageGap = Px(narrow ? 12 : 24);
             int pageWidth = 3 * tabWidth + 2*pageGap;
-            int tabStart = (split-pageWidth-pageGap-hourWidth)/2;
-            sheet.SetBounds(tabStart,head+Px(6),pageWidth,Px(36));
+            sheet.SetBounds((split-pageWidth)/2,head+Px(6),pageWidth,Px(36));
             sheet.Arrange(pageGap);
-            hours.SetBounds(sheet.Right+pageGap, sheet.Top, hourWidth, sheet.Height);
             int pw = Math.Max(1,Math.Min((int)(split*.88),(int)((h-head-Px(IsStory?120:72))*.625)));
             int ph = (int)Math.Round(pw*1.6);
             preview.SetBounds((split-pw)/2,head+Px(48)+(h-head-Px(IsStory?104:62)-ph)/2,pw,ph);

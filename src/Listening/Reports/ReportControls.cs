@@ -32,7 +32,7 @@ namespace StillLyrics
 
     internal sealed class ReportButton : Button
     {
-        internal enum Look { Period, Page, Refresh, Play, Save, Video, Hours }
+        internal enum Look { Period, Page, Refresh, Play, Save, Video }
         private readonly Look look;
         internal bool Selected;
         private bool over;
@@ -47,6 +47,9 @@ namespace StillLyrics
             SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.UserPaint |
                 ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             BackColor = Color.Transparent;
+            // ButtonBase otherwise skips the background, leaving the previous
+            // control's pixels in the shared buffer under our custom artwork.
+            SetStyle(ControlStyles.Opaque, false);
             Cursor = Cursors.Hand;
             if (look == Look.Refresh) AccessibleName = "刷新本机记录";
         }
@@ -61,7 +64,7 @@ namespace StillLyrics
             bool hover = over && Enabled, small = FindForm().ClientSize.Width <= 800*u;
             bool action = look == Look.Save || look == Look.Video;
             var color = Selected || hover || look == Look.Play ? ReportStyle.Gold : ReportStyle.Dim;
-            float size = (look == Look.Page || look == Look.Hours ? (small ? 13 : 14) : look == Look.Play ? 14 : 15) * u;
+            float size = (look == Look.Page ? (small ? 13 : 14) : look == Look.Play ? 14 : 15) * u;
             if (look == Look.Refresh) color = hover ? ReportStyle.Gold : ReportStyle.Ink;
             if (action)
             {
@@ -79,16 +82,6 @@ namespace StillLyrics
             if (!Enabled) color = Color.FromArgb(145, color);
             if (Selected && look == Look.Period)
                 using (var b = new SolidBrush(ReportStyle.Gold)) g.FillRectangle(b, 0, Height - 3*u, Width, 3*u);
-            if (look == Look.Hours && FindForm().ClientSize.Width > 680*u)
-            {
-                float left = x - size*2.5f - 3*u;
-                using (var hand = new Pen(hover ? color : ReportStyle.Gold, 1.4f*u))
-                {
-                    g.DrawEllipse(hand,left-6*u,y-6*u,12*u,12*u);
-                    g.DrawLines(hand,new[] { new PointF(left,y-4*u), new PointF(left,y), new PointF(left+3*u,y+1.5f*u) });
-                }
-                x += 9*u;
-            }
             if (look == Look.Page && FindForm().ClientSize.Width > 680*u)
             {
                 float mid = x - (size*2 + 4*u), r = 5*u;
@@ -200,6 +193,7 @@ namespace StillLyrics
             FlatStyle = FlatStyle.Flat;
             BackColor = ReportStyle.Navy;
             SetStyle(ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
+            SetStyle(ControlStyles.Opaque, false);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
