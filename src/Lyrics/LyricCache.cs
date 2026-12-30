@@ -78,7 +78,7 @@ namespace StillLyrics
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1) return null;
             var entry = matches.OrderBy(e => string.IsNullOrWhiteSpace(e.Album ?? e.Match.Album))
                 .ThenBy(e => Math.Abs(e.Duration - song.Duration)).First();
-            var result = new CatalogResult();
+            var result = new CatalogResult { CachedAlbum = entry.Album };
             result.Items.Add(entry.Match);
             if (entry.WordsChecked)
             {
@@ -98,9 +98,13 @@ namespace StillLyrics
                 if (entry == null || !Catalog.Allowed(song, entry.Match) || Math.Abs(entry.Duration - (long)song.Duration) > 2 ||
                     !song.CompatibleAlbum(entry.Album ?? entry.Match.Album)) return null;
                 if (direct != (entry.Match.Source == Catalog.SpotifySource)) return null;
+                // Recheck each saved release with its original player metadata. ReadGroup
+                // rejects competing albums before returning a hit to an albumless bar.
+                var evidence = string.IsNullOrWhiteSpace(song.Album) && !string.IsNullOrWhiteSpace(entry.Album)
+                    ? song.WithAlbum(entry.Album) : song;
                 if (!entry.Match.Instrumental && entry.Match.Decode().Count > 0 &&
                     (entry.Match.Source == Catalog.HubSource ? Catalog.HubMatches(entry.Match, song, song.Title, false) :
-                     Catalog.Rank(new[] { entry.Match }, song, song.Title).Any())) return entry;
+                     Catalog.Rank(new[] { entry.Match }, evidence, song.Title).Any())) return entry;
                 if (entry.Match.Decode().Count == 0) file.Delete();
             }
             catch (Exception) { } // A damaged variant must not mask the other recordings.

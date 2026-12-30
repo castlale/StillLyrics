@@ -179,9 +179,10 @@ namespace StillLyrics
             ObserveSeek(latest);
             playbackClock.Observe(latest, clock.ElapsedMilliseconds);
             track = latest;
-            // The visible bar omits the album. Retry an unresolved song once when Windows supplies it.
+            // Windows may supply the album after a provisional disk hit from the visible bar.
             if (!latest.SameRecording(recording) || (string.IsNullOrEmpty(recording.SpotifyId) && !string.IsNullOrEmpty(latest.SpotifyId)) ||
-                (edition == null && string.IsNullOrWhiteSpace(recording.Album) && !string.IsNullOrWhiteSpace(latest.Album)))
+                (string.IsNullOrWhiteSpace(recording.Album) && !string.IsNullOrWhiteSpace(latest.Album) &&
+                    (edition == null || (lastResult != null && !latest.CompatibleAlbum(lastResult.CachedAlbum)))))
             {
                 InvalidateSongMenu();
                 recording = latest;

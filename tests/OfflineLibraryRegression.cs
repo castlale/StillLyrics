@@ -48,6 +48,35 @@ namespace StillLyrics
             if (!ok) throw new InvalidOperationException(reason);
         }
 
+        private static void CheckMissingAlbum(LyricCache disk)
+        {
+            var saved = Song("First");
+            saved.Title = "Short clock";
+            var edition = Match(saved);
+            edition.Album = saved.Album;
+            edition.Duration += 10;
+            disk.Write(saved, edition);
+            var bar = Song(null, 121);
+            bar.Title = saved.Title;
+            Check(!Catalog.Rank(new[] { edition }, bar, bar.Title).Any(), "Online search still needs album evidence");
+            var hit = disk.ReadResult(bar);
+            Check(hit != null && hit.Items.Single().Lrc == edition.Lrc && hit.CachedAlbum == saved.Album && bar.Album == null,
+                "Recover a unique cached release when the playback bar omits its album");
+            bar.Album = "Other";
+            Check(!bar.CompatibleAlbum(hit.CachedAlbum) && disk.Read(bar) == null, "Known album conflicts override saved evidence");
+            bar.Album = null;
+            bar.IsExcluded = e => true;
+            Check(disk.Read(bar) == null, "Missing album cannot bypass exclusions");
+            bar.IsExcluded = null;
+            bar.Duration += 2;
+            Check(disk.Read(bar) == null, "Reject changed player duration");
+            bar.Duration -= 2;
+            saved.Album = "Second";
+            edition.Album = saved.Album;
+            disk.Write(saved, edition);
+            Check(disk.Read(bar) == null, "Do not infer an album between two longer releases");
+        }
+
         internal static void Run()
         {
             string folder = Path.Combine(Path.GetTempPath(), "StillLyrics-Library-" + Guid.NewGuid().ToString("N"));
@@ -86,6 +115,7 @@ namespace StillLyrics
                     Check(new LyricCache(folder).Read(item).Lrc == Match(item).Lrc, "Retain distinct recordings past 200 entries");
                 Check(disk.Read(Song(null)) == null, "Do not guess between ambiguous albums");
                 Check(disk.Read(Song("Second", 122)).Lrc == Match(second).Lrc, "Tolerate two seconds of clock rounding");
+                CheckMissingAlbum(disk);
                 var handler = new Fixture();
                 using (var client = new HttpClient(handler))
                 {

@@ -67,6 +67,7 @@ namespace StillLyrics
         internal DateTimeOffset RetryAt;
         internal DateTimeOffset? WordRetryAt;
         internal string SpotifyLookupId;
+        internal string CachedAlbum;
         internal bool CheckSpotify;
 
         internal bool NeedsWordLookup

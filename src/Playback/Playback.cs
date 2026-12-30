@@ -19,6 +19,13 @@ namespace StillLyrics
         internal bool PlayerMinimized;
         internal DateTimeOffset TimelineUpdated;
         public string Key { get { return Title + "\n" + Artist; } }
+        internal Playback WithAlbum(string album)
+        {
+            var copy = (Playback)MemberwiseClone();
+            copy.Album = album;
+            return copy;
+        }
+
         public bool SameRecording(Playback other)
         {
             return other != null && Key == other.Key && Math.Abs(Duration - other.Duration) <= 2 &&

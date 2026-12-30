@@ -6,7 +6,7 @@ A compact Spotify lyrics display for Windows with playback controls, optional lo
 
 Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Panels and exports use native Windows rendering. Video encoding uses Windows Media Foundation. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Listening records stay on this PC.
 
-In **1.6.1**, the island slides out of the way when the Windows 11 snap bar overlaps it and springs back when the bar closes.
+In **1.6.2**, the island can reuse a previously matched release offline when Spotify temporarily omits the album. It skips ambiguous releases and checks again if Windows reports a conflicting album.
 
 Open **听歌报告** to view your monthly, quarterly or yearly listening report. Hourly charts group each play by the local time it ended.
 
@@ -28,6 +28,10 @@ You can also export a monthly, quarterly or yearly story, recap or analysis as a
 1. 取得 Windows x64 发布包。如已运行旧版，先在其托盘菜单选择「退出定格词岛」。
 2. 完整解压 ZIP，双击 `LaunchStillLyrics.cmd`。使用免安装版时直接运行包内的 `StillLyrics.exe`。首次安装未签名的 MSIX 时，Windows 会请求管理员权限。如果 PowerShell 提示下载的脚本未签名，可在核对下载来源后，打开 ZIP 的「属性」，勾选「解除锁定」，再重新解压。
 3. 在 Spotify 播放一首歌。右键词岛或托盘图标可打开菜单；想先看微信提醒效果，可选「微信提醒 → 试播一条提醒」。
+
+## 1.6.2 更新
+
+Spotify 暂时缺少专辑名时，词岛会用上次播放时保存的专辑信息复核离线歌词。即使播放器显示的时长比词库短几秒，已匹配的版本也能继续使用。如果多个专辑都符合条件，词岛会跳过这次离线匹配。Windows 随后提供不同的专辑名时，词岛会重新查找。在线匹配的时长限制保持不变。
 
 ## 1.6.1 更新
 
