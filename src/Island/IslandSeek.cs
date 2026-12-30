@@ -26,25 +26,32 @@ namespace StillLyrics
         {
             if (scrubTrack == null) return;
             CancelRehearsal();
-            var bar = ProgressBounds;
+            var bar = fullscreen == null ? ProgressBounds : fullscreen.SeekBounds;
             double fraction = (x - bar.Left) / (double)Math.Max(1, bar.Width);
             seekSeconds = (int)Math.Round(scrubTrack.Duration * Math.Max(0, Math.Min(1, fraction)));
-            UpdateProgress();
+            if (fullscreen == null) UpdateProgress();
+            else if (elapsedSeconds != seekSeconds) UpdateText();
+        }
+
+        private void ReleaseScrub()
+        {
+            // Releasing capture can synchronously dispatch MouseCaptureChanged.
+            scrubTrack = null;
+            Control owner = fullscreen == null ? (Control)this : fullscreen;
+            if (owner.Capture) owner.Capture = false;
         }
 
         private void CancelScrub()
         {
             if (scrubTrack == null) return;
-            scrubTrack = null;
-            if (Capture) Capture = false;
+            ReleaseScrub();
             UpdateProgress();
         }
 
         private void CommitSeek()
         {
             var item = scrubTrack;
-            scrubTrack = null;
-            Capture = false;
+            ReleaseScrub();
             if (item == null || !item.SameRecording(track) || notice.Active) { UpdateProgress(); return; }
             pendingSeek = item;
             SendSeek(false);
@@ -108,7 +115,11 @@ namespace StillLyrics
             pendingSeek = null;
             confirmSeekBy = 0;
             UpdateProgress();
-            if (message != null) tray.ShowBalloonTip(2500, "Spotify 播放进度", message, ToolTipIcon.Info);
+            if (message != null)
+            {
+                if (fullscreen != null) { fullscreen.SeekFailed(); UpdateText(); }
+                else tray.ShowBalloonTip(2500, "Spotify 播放进度", message, ToolTipIcon.Info);
+            }
         }
 
         private void ObserveSeek(Playback latest)

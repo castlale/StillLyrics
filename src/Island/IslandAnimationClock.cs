@@ -22,6 +22,7 @@ namespace StillLyrics
 
             if (!animationsAllowed) return false;
             if (PaletteAnimating || (SlideMoving && (!dialogOpen || glassEditorOpen) && !menu.Visible)) return true;
+            if (fullscreen != null) return fullscreen.Animating;
             if (!Visible) return false;
             if (notice.Active) return noticeExitStart.HasValue || NoticeAnimationAge() < NoticeMotionMs;
             if (CompactControlsMoving || volumeSpring.Moving) return true;
@@ -83,6 +84,7 @@ namespace StillLyrics
 
         private void DrawAnimationFrame(int generation)
         {
+            if (fullscreen != null) fullscreen.Advance();
             if (volumeSpring.Moving) AdvanceVolume(clock.Elapsed.TotalMilliseconds);
             if (noticeExitStart.HasValue)
             {

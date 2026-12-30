@@ -50,7 +50,7 @@ namespace StillLyrics
         private CancellationTokenSource coverLookup;
         private Color? coverColor;
         private Bitmap coverImage;
-        private bool WantsCover { get { return View.ShowCover || View.CoverColors; } }
+        private bool WantsCover { get { return View.ShowCover || View.CoverColors || fullscreen != null; } }
         private long nextCoverRead;
         private bool HasCover { get { return View.CoverColors && coverColor.HasValue; } }
         internal Color Ink { get { var lens = ActiveLens; return lens != null ? lens.Ink :
@@ -81,11 +81,11 @@ namespace StillLyrics
         {
         }
 
-        internal Island(Library library, string path)
+        internal Island(Library library, string path, bool readOnly = false)
         {
             this.library = library;
-            settingsPath = path;
-            coordinator = new LyricsCoordinator(Path.Combine(Path.GetDirectoryName(path), "LyricsCache"));
+            settingsPath = readOnly ? null : path;
+            coordinator = new LyricsCoordinator(Path.Combine(Path.GetDirectoryName(path), "LyricsCache"), readOnly: readOnly);
             listening = new ListeningHistory(Path.Combine(Path.GetDirectoryName(path), "ListeningHistory"));
             Text = "定格词岛";
             FormBorderStyle = FormBorderStyle.None;
@@ -117,6 +117,7 @@ namespace StillLyrics
 
         private void Save()
         {
+            if (settingsPath == null) return;
             try
             {
                 library.Save(settingsPath);
@@ -243,22 +244,25 @@ namespace StillLyrics
 
         private async void FetchCover(Playback item)
         {
+            bool large = fullscreen != null;
             var work = new CancellationTokenSource();
             coverLookup = work;
             try
             {
-                var image = await Task.Run(() => BackgroundPlayback.ReadCover(item, work.Token));
+                var image = await Task.Run(() => BackgroundPlayback.ReadCover(item, work.Token, large));
                 if (closed || work.IsCancellationRequested || recording != item || !WantsCover)
                 {
                     if (image != null) image.Dispose();
                     return;
                 }
+                if (image == null && coverImage != null) return;
+                if (coverImage != null) coverImage.Dispose();
                 coverImage = image;
                 SetCoverPalette(image == null ? (Color?)null : CoverColors.Dominant(image));
             }
             catch (Exception)
             {
-                if (!closed && !work.IsCancellationRequested && recording == item) SetCoverPalette(null);
+                if (!closed && !work.IsCancellationRequested && recording == item && coverImage == null) SetCoverPalette(null);
             }
             finally
             {
@@ -419,9 +423,10 @@ namespace StillLyrics
             Use(best);
         }
 
-        private double LyricPosition()
+        private double LyricPosition(double? preview = null)
         {
-            return playbackClock.Position(clock.ElapsedMilliseconds) + (choice == null ? 0 : choice.OffsetMs) / 1000.0;
+            return (preview ?? playbackClock.Position(clock.ElapsedMilliseconds)) +
+                (choice == null ? 0 : choice.OffsetMs) / 1000.0;
         }
 
         internal string[] DiagnosticsSnapshot()
@@ -460,6 +465,7 @@ namespace StillLyrics
         {
             RefreshTransport();
             UpdateProgress();
+            bool previewing = fullscreen != null && (scrubTrack != null || pendingSeek != null);
             string line = message, sub = "", info = "打开电脑版 Spotify，从手机或电脑播放";
             int highlight = 0;
             Line current = null, next = null;
@@ -482,7 +488,7 @@ namespace StillLyrics
                 info = (track.Playing ? "" : "已暂停  ·  ") + track.Artist + "   /   " + track.Title;
                 if (!UsingLive && edition != null && edition.Duration > 0 && Math.Abs(edition.Duration - track.Duration) > 2)
                     info += "   ·   近似版本";
-                if (View.InfoOnly)
+                if (View.InfoOnly && fullscreen == null)
                 {
                     info = track.Playing ? "正在播放" : "已暂停";
                     line = track.Title;
@@ -499,7 +505,9 @@ namespace StillLyrics
                 }
                 else if (lyrics != null)
                 {
-                    position = LyricPosition();
+                    // Only the displayed lyric follows a drag. Keep the actual clock,
+                    // listening history and edition matching anchored to the player.
+                    position = previewing ? LyricPosition(seekSeconds) : LyricPosition();
                     current = lyrics.CurrentAndNext(position, out next);
 #if COMPACT_PREVIEW
                     if (current == null) current = lyrics.SecondVoice(position);
@@ -524,7 +532,8 @@ namespace StillLyrics
                 }
             }
 
-            if (playbackClock.WaitingForTrack(clock.ElapsedMilliseconds))
+            bool waiting = playbackClock.WaitingForTrack(clock.ElapsedMilliseconds);
+            if (waiting)
             {
                 displayedCredit = null;
                 current = next = null;
@@ -542,8 +551,10 @@ namespace StillLyrics
             }
 #endif
             lineTransition.Observe(current, next, position, clock.ElapsedMilliseconds,
-                Visible && track != null && track.Playing && View.AnimateLines && animationsAllowed &&
-                !View.InfoOnly, translation, sub, highlight);
+                !previewing && (Visible || fullscreen != null) && track != null && track.Playing && View.AnimateLines && animationsAllowed &&
+                (!View.InfoOnly || fullscreen != null), translation, sub, highlight);
+            if (fullscreen != null)
+                fullscreen.Synchronize(current, next, position, line, translation ? sub : null, highlight, waiting);
             bool pageChanged = UpdateLyricLayout(current, next, position);
             UpdateAnimationClock();
             bool timedWords = View.Karaoke && current != null && current.Words.Count > 0;
@@ -673,6 +684,7 @@ namespace StillLyrics
             if (View.ShowTransport && !compactControlsOpen)
                 PaintCollapsedTransport(g);
             PaintSpeaker(g);
+            PaintFullscreenKey(g);
             if (noticeExitStart.HasValue) PaintNotice(g, exitCardAge);
             if (slidePixels != 0) g.TranslateTransform(0, slidePixels);
             PaintTopShade(g, ClientRectangle, excludeButtons: true);
@@ -683,6 +695,13 @@ namespace StillLyrics
             base.OnMouseDown(e);
             bool speaker = OverSpeaker(e.Location);
             if (volumeOpen && !speaker) CloseVolume();
+            if (e.Button == MouseButtons.Left && OverFullscreen(e.Location))
+            {
+                pressedFullscreen = true;
+                Capture = true;
+                Invalidate();
+                return;
+            }
             if (speaker && e.Button == MouseButtons.Left)
             {
                 pressedSpeaker = true;
@@ -727,6 +746,7 @@ namespace StillLyrics
             if (Capture) return;
             noticePressed = false;
             pressedSpeaker = false;
+            pressedFullscreen = false;
             pressedCredit = null;
             pressedCover = null;
             CancelScrub();
@@ -759,6 +779,15 @@ namespace StillLyrics
                 bool open = Capture && link == CreditLink(e.Location);
                 Capture = false;
                 if (open) OpenCredit(link);
+                return;
+            }
+            if (pressedFullscreen && e.Button == MouseButtons.Left)
+            {
+                bool open = Capture && OverFullscreen(e.Location);
+                pressedFullscreen = false;
+                Capture = false;
+                Invalidate();
+                if (open) ToggleFullscreen();
                 return;
             }
             if (pressedSpeaker && e.Button == MouseButtons.Left)
@@ -808,6 +837,7 @@ namespace StillLyrics
         {
             // Dispose can run without FormClosed when a window has not been shown.
             if (disposing && coordinator != null) coordinator.Cancel();
+            if (disposing && fullscreen != null) fullscreen.Dispose();
             if (disposing && listening != null) listening.Dispose();
             if (disposing)
             {
@@ -830,6 +860,7 @@ namespace StillLyrics
             CancelRehearsal();
             if (pendingSeek != null) EndSeek(null);
             if (diagnostics != null) diagnostics.Dispose();
+            if (fullscreen != null) { fullscreen.Dispose(); fullscreen = null; }
             if (listeningWindow != null) listeningWindow.Dispose();
             listening.Dispose();
             animationGeneration++;

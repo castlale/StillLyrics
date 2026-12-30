@@ -17,9 +17,9 @@ namespace StillLyrics
         internal bool Busy { get { return active != null; } }
         internal string Origin { get; private set; }
 
-        internal LyricsCoordinator(string directory, CatalogHttp requests = null)
+        internal LyricsCoordinator(string directory, CatalogHttp requests = null, bool readOnly = false)
         {
-            disk = new LyricCache(directory);
+            disk = new LyricCache(directory, readOnly);
             this.requests = requests;
         }
 

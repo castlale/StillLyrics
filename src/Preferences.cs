@@ -140,7 +140,7 @@ namespace StillLyrics
             return data;
         }
 
-        private static Library ReadValid(string path)
+        internal static Library ReadValid(string path)
         {
             if (!File.Exists(path)) return null;
             Library data;

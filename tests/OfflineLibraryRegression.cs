@@ -93,6 +93,11 @@ namespace StillLyrics
                 notice.Lrc = "[00:05.00]纯音乐，请欣赏";
                 File.WriteAllText(legacy, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
                     new { Duration = first.Duration, Album = first.Album, Match = notice }));
+                var preview = new LyricCache(folder, readOnly: true);
+                preview.Write(first, Match(first));
+                Check(preview.Read(first) == null && File.Exists(legacy) &&
+                    Directory.GetFiles(folder, "*.json", SearchOption.AllDirectories).Length == 1,
+                    "A parallel fullscreen preview cannot add or remove entries in the live library");
                 Check(disk.Read(first) == null, "Skip previously cached catalog notices");
                 disk.Write(first, notice);
                 Check(!Directory.GetFiles(folder, "*.json", SearchOption.AllDirectories).Any(),
@@ -101,6 +106,7 @@ namespace StillLyrics
                     new { Duration = first.Duration, Album = first.Album, Match = Match(first) }));
                 File.SetLastWriteTimeUtc(legacy, DateTime.UtcNow.AddDays(-365));
                 Check(disk.Read(first).Lrc == Match(first).Lrc, "Read existing old-format files without expiry");
+                Check(preview.Read(first).Lrc == Match(first).Lrc, "Read-only fullscreen preview reuses local lyrics");
                 var second = Song("Second");
                 var longer = Song("Second", 180);
                 disk.Write(second, Match(second));

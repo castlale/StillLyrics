@@ -153,7 +153,7 @@ namespace StillLyrics
 
         private void UpdatePlaybackCursor(Point local)
         {
-            bool clickable = OverSpeaker(local) || CreditLink(local) != null ||
+            bool clickable = OverSpeaker(local) || OverFullscreen(local) || CreditLink(local) != null ||
                 (OverScale(local) && CanUsePlaybackControls) || (OverCover(local) && shiftHeld());
             Cursor = clickable ? Cursors.Hand : Cursors.Default;
         }
@@ -178,9 +178,18 @@ namespace StillLyrics
         internal void RefreshVisibility(Point cursor, double now, bool schedule = true)
         {
             if (closed) return;
+            if (fullscreen != null)
+            {
+                if (Visible) Hide();
+                return;
+            }
             bool snap = !dragging && !moving && !Capture && !menu.Visible && !dialogOpen && snapBarOverlaps(Bounds);
             if (snap && (volumeOpen || volumeSpring.Moving)) CloseVolume(true);
-            if (volumeOpen && KeepVolume(cursor)) return;
+            if (volumeOpen && KeepVolume(cursor))
+            {
+                ShowFullscreenKey(View.ShowTransport && shiftHeld() && Bounds.Contains(cursor));
+                return;
+            }
             // Mouse capture owns the gesture, but must not freeze a return already in flight.
             if (dragging || scrubTrack != null || pressedCover != null)
             {
@@ -198,7 +207,8 @@ namespace StillLyrics
             bool inside = ClientRectangle.Contains(local) && (hitRegion == null || hitRegion.IsVisible(local));
             bool collapsedLogo = !View.HoverHide && !compactControlsOpen && compactReveal == 0;
             bool onIsland = !snap && inside && !notice.Active && !glassEditorOpen;
-            bool shiftOnIsland = onIsland && View.HoverHide && shiftHeld();
+            bool shiftOnIsland = onIsland && shiftHeld();
+            ShowFullscreenKey(View.ShowTransport && shiftOnIsland);
             bool overControl = onIsland && View.ShowTransport && (!collapsedLogo || transport.Bounds.Contains(local) ||
                 (Math.Abs(local.X-SpeakerX) <= Px(11) && local.Y < transport.Height));
             bool hover = onIsland && View.HoverHide && !shiftOnIsland;
@@ -354,6 +364,7 @@ namespace StillLyrics
             }
 
             Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - Width)), Math.Max(top, Math.Min(y, area.Bottom - Height)));
+            if (fullscreen != null) fullscreen.FillScreen(screen);
             int d = Height;
             using (var path = new GraphicsPath())
             {
@@ -441,6 +452,8 @@ namespace StillLyrics
             transportMenu = new ToolStripMenuItem("播放 Spotify", null, (s, e) => ChangePlayback());
             menu.Items.Add(transportMenu);
             RefreshTransport();
+            var expand = menu.Items.Add("全屏歌词", null, (s, e) => ToggleFullscreen());
+            refreshChecks.Add(() => expand.Text = fullscreen == null ? "全屏歌词" : "退出全屏歌词");
             BuildWeChatMenu();
             var monitors = Group(menu.Items, "切换显示器");
             refreshChecks.Add(() => RefreshDisplayMenu(monitors));
@@ -455,6 +468,7 @@ namespace StillLyrics
             Option(behavior, "当前屏幕全屏时隐藏", () => View.HideFullscreen, () => View.HideFullscreen = !View.HideFullscreen);
             behavior.Add("移动词岛…", null, (s, e) =>
             {
+                if (fullscreen != null) fullscreen.Close();
                 moving = true;
                 View.DockTop = false;
                 ApplyAppearance(false);

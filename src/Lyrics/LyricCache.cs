@@ -11,12 +11,14 @@ namespace StillLyrics
     internal sealed class LyricCache
     {
         private readonly string directory;
+        private readonly bool readOnly;
         private readonly object gate = new object();
         private const int MaxLength = 2 * 1024 * 1024;
 
-        internal LyricCache(string directory)
+        internal LyricCache(string directory, bool readOnly = false)
         {
             this.directory = directory;
+            this.readOnly = readOnly;
         }
 
         private static string Digest(string value)
@@ -88,7 +90,7 @@ namespace StillLyrics
             return result;
         }
 
-        private static Entry ReadFile(string path, Playback song, bool direct)
+        private Entry ReadFile(string path, Playback song, bool direct)
         {
             try
             {
@@ -105,7 +107,7 @@ namespace StillLyrics
                 if (!entry.Match.Instrumental && entry.Match.Decode().Count > 0 &&
                     (entry.Match.Source == Catalog.HubSource ? Catalog.HubMatches(entry.Match, song, song.Title, false) :
                      Catalog.Rank(new[] { entry.Match }, evidence, song.Title).Any())) return entry;
-                if (entry.Match.Decode().Count == 0) file.Delete();
+                if (!readOnly && entry.Match.Decode().Count == 0) file.Delete();
             }
             catch (Exception) { } // A damaged variant must not mask the other recordings.
             return null;
@@ -113,7 +115,7 @@ namespace StillLyrics
 
         internal void Write(Playback song, Edition match, bool wordsChecked = false, bool onlyIfMissing = false)
         {
-            if (!Catalog.Allowed(song, match) || match.Instrumental || match.Decode().Count == 0) return;
+            if (readOnly || !Catalog.Allowed(song, match) || match.Instrumental || match.Decode().Count == 0) return;
             string id = Catalog.ValidSpotifyId(song.SpotifyId) ? song.SpotifyId : null;
             bool direct = match.Source == Catalog.SpotifySource;
             if (direct && id == null) return;

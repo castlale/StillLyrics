@@ -1351,6 +1351,7 @@ namespace StillLyrics
 
             if (args.Contains("--window"))
             {
+                Island.CheckFullscreen(path);
                 ListeningPanelRegression.CheckFramePainting();
                 Island.CheckSnapBar(path);
                 Island.CheckListeningMenu();

@@ -236,7 +236,7 @@ namespace StillLyrics
                 (duration <= 0 || Math.Abs(duration - track.Duration) <= 2);
         }
 
-        internal static async Task<Bitmap> ReadCover(Playback track, CancellationToken token)
+        internal static async Task<Bitmap> ReadCover(Playback track, CancellationToken token, bool large = false)
         {
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
@@ -263,14 +263,15 @@ namespace StillLyrics
                         using (var memory = new MemoryStream(bytes, false))
                         using (var image = Image.FromStream(memory))
                         {
-                            var thumbnail = new Bitmap(160, 160);
+                            int side = Math.Min(image.Width, image.Height);
+                            int pixels = large ? Math.Min(1024, side) : 160;
+                            var thumbnail = new Bitmap(pixels, pixels);
                             try
                             {
                                 using (var g = Graphics.FromImage(thumbnail))
                                 {
-                                    int side = Math.Min(image.Width, image.Height);
                                     g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                                    g.DrawImage(image, new Rectangle(0, 0, 160, 160),
+                                    g.DrawImage(image, new Rectangle(0, 0, pixels, pixels),
                                         (image.Width - side) / 2, (image.Height - side) / 2, side, side, GraphicsUnit.Pixel);
                                 }
                                 return thumbnail;

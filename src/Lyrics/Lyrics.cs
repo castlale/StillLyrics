@@ -279,6 +279,18 @@ namespace StillLyrics
             return next != null && next.At - lead.Until < .35 ? lead : null;
         }
 
+        // Blank stamps mark pauses. They stay on the timeline but take no space in the surrounding text.
+        internal Line AdjacentVocal(Line anchor, int direction)
+        {
+            if (anchor == null) return null;
+            int index = NextIndex(anchor.At) - 1;
+            if (index < 0 || lines[index] != anchor) return null;
+            int step = direction > 0 ? 1 : -1;
+            for (int i = index + step; i >= 0 && i < lines.Count; i += step)
+                if (!string.IsNullOrWhiteSpace(lines[i].Text)) return lines[i];
+            return null;
+        }
+
         private static Line ActiveVoice(Line[] voices, double time, Line except)
         {
             if (voices == null) return null;

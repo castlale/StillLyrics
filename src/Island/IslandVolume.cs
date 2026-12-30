@@ -17,10 +17,15 @@ namespace StillLyrics
 
         private bool OverSpeaker(Point point)
         {
+            return OverSideControl(point, SpeakerX);
+        }
+
+        private bool OverSideControl(Point point, int center)
+        {
             if (!compactControlsOpen || compactReveal < .8f || !View.ShowTransport ||
                 moving || notice.Active || glassEditorOpen || !CanUsePlaybackControls) return false;
             int y = point.Y + slidePixels;
-            return y >= 0 && y < transport.Height && Math.Abs(point.X - SpeakerX) <= Px(11);
+            return y >= 0 && y < transport.Height && Math.Abs(point.X - center) <= Px(11);
         }
 
         private void PaintSpeaker(Graphics g)

@@ -6,7 +6,7 @@ A compact Spotify lyrics display for Windows with playback controls, optional lo
 
 Extract the ZIP and run `LaunchStillLyrics.cmd` for the notification edition, or run `StillLyrics.exe` for portable use. Panels and exports use native Windows rendering. Video encoding uses Windows Media Foundation. Right-click the island or tray icon and select **听歌统计…** to open listening stats. Recording is off by default. Choose **… → 开始记录** to enable recording or **… → 导入 Spotify 历史…** to import your Spotify history. Listening records stay on this PC.
 
-In **1.6.2**, the island can reuse a previously matched release offline when Spotify temporarily omits the album. It skips ambiguous releases and checks again if Windows reports a conflicting album.
+In **1.7.0**, point at the island and hold **Shift**. Click the four-corner icon immediately to the left of the speaker to open fullscreen lyrics. Click or drag the timeline to seek and press **Esc** to return to the island. The island and tray menus also offer **全屏歌词**.
 
 Open **听歌报告** to view your monthly, quarterly or yearly listening report. Hourly charts group each play by the local time it ended.
 
@@ -17,7 +17,7 @@ You can also export a monthly, quarterly or yearly story, recap or analysis as a
 
 # 定格词岛 · StillLyrics
 
-在 Windows 桌面顶部跟着 Spotify 看歌词。词岛只保留紧凑布局，普通歌词居中显示当前句，鼠标停在岛上任意位置时，按住 Shift 就会展开播放控件。微信在后台闪烁时，词岛会暂时变成一张绿色提醒卡，点一下就能打开微信。
+在 Windows 桌面顶部跟着 Spotify 看歌词。平时词岛紧凑显示当前句，鼠标停在岛上任意位置时，按住 Shift 就会展开播放控件。点击扬声器左边的四角图标可看全屏歌词。微信在后台闪烁时，词岛会暂时变成一张绿色提醒卡，点一下就能打开微信。
 
 [下载 Windows 版](https://github.com/castlale/StillLyrics/releases/latest) · [反馈问题](https://github.com/castlale/StillLyrics/issues) · [MIT 许可证](LICENSE)
 
@@ -28,6 +28,12 @@ You can also export a monthly, quarterly or yearly story, recap or analysis as a
 1. 取得 Windows x64 发布包。如已运行旧版，先在其托盘菜单选择「退出定格词岛」。
 2. 完整解压 ZIP，双击 `LaunchStillLyrics.cmd`。使用免安装版时直接运行包内的 `StillLyrics.exe`。首次安装未签名的 MSIX 时，Windows 会请求管理员权限。如果 PowerShell 提示下载的脚本未签名，可在核对下载来源后，打开 ZIP 的「属性」，勾选「解除锁定」，再重新解压。
 3. 在 Spotify 播放一首歌。右键词岛或托盘图标可打开菜单；想先看微信提醒效果，可选「微信提醒 → 试播一条提醒」。
+
+## 1.7.0 更新
+
+- 全屏入口平时隐藏。鼠标移到词岛上，按住 **Shift** 并点击扬声器左边的四角图标。关闭播放控件时，可右键词岛或托盘图标选择「全屏歌词」。
+- 全屏左侧显示封面、黑胶、歌名和进度，右侧滚动歌词。竖屏时歌词移到下方。播放时专辑色缓慢流动，暂停后唱片和背景渐停。关闭「歌词显示 → 歌词换句动效」或系统动画可停用这些动效。
+- 全屏里直接点击或拖动进度条，松开后跳转。有时间轴时沿途预览歌词。拖动中按 Esc 取消，平时按 Esc、F11 或点击右上角的收起图标返回词岛。空格切换播放与暂停。
 
 ## 1.6.2 更新
 
@@ -65,6 +71,7 @@ Spotify 暂时缺少专辑名时，词岛会用上次播放时保存的专辑信
 | 想做什么 | 在哪里操作 |
 | --- | --- |
 | 切回 Spotify 桌面端 | 按住 Shift，左键点击词岛右侧的专辑封面，松开鼠标后再松开 Shift。即使关闭「鼠标移入时隐藏」也需要按 Shift。封面可在「词岛外观 → 右侧歌曲封面」中开启。此操作只唤起客户端，不会切歌。 |
+| 全屏看歌词 | 在词岛上按住 Shift，点扬声器左边的四角图标。也可右键选择「全屏歌词」。全屏内拖动进度条无需 Shift，按 Esc 返回。 |
 | 鼠标移入时让词岛避开 | 在「词岛行为」开启「鼠标移入时隐藏」。顶部停靠时，词岛向上滑出屏幕，鼠标离开后从顶边滑回。自由摆放时以词岛自身上沿为界。 |
 | 把词岛移到另一块屏幕 | 右键词岛或托盘图标，打开「切换显示器」。勾选项是词岛所在的屏幕。选择后立即移动，下次启动会恢复到所选屏幕。 |
 | 跟随封面换色 | 在「词岛外观」开启「跟随 Spotify 封面主色 · 自动黑白字」。同时开启「毛玻璃 · 透出后方窗口」时，紧凑岛中央透出柔化的后窗，两肩产生轻微折射，歌词按合成背景的对比度选用黑字或白字。 |
